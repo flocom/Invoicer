@@ -36,7 +36,8 @@ func LinkLang(co *store.Company, l *store.PaymentLink) string {
 // LinkMethods returns the methods a link can be paid with now, in order.
 func (a *App) LinkMethods(co *store.Company, l *store.PaymentLink) []string {
 	var out []string
-	if l.CardPayment && co.HasStripe() {
+	// by card: with Stripe, or with PayPal's card form when Stripe is not used
+	if (l.CardPayment && co.HasStripe()) || (l.PayPalPayment && co.HasPayPal() && co.PayPalCard) {
 		out = append(out, LinkCard)
 	}
 	if l.PayPalPayment && co.HasPayPal() {

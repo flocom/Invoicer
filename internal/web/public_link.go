@@ -102,7 +102,9 @@ func (s *Server) publicLinkSubmit(c *Ctx) error {
 	to := "/i/" + inv.PublicToken
 	switch method {
 	case app.LinkCard:
-		if app.CardFormKey(co) == "" {
+		// the card form of the invoice page (Stripe's, or PayPal's without
+		// Stripe); Stripe Checkout when Stripe has no publishable key
+		if inv.CardPayable(co) && app.CardFormKey(co) == "" {
 			to = "/pay/" + inv.PublicToken
 		} else {
 			to += "#pay-card"
