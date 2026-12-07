@@ -648,3 +648,12 @@ ol.steps { margin: .6rem 0 0; padding-left: 1.2rem; display: flex; flex-directio
 .chart-col:nth-last-child(-n+2) .chart-tip { left: auto; right: 0; transform: translate(0, 4px); }
 .chart-col:nth-last-child(-n+2):hover .chart-tip, .chart-col:nth-last-child(-n+2):focus-visible .chart-tip { transform: translate(0, 0); }
 .ac-sub { display: block; font-size: .78rem; color: var(--muted); }
+
+/* payment links */
+.paylink-title { font-size: 1.25rem; margin: .15rem 0 .35rem; }
+.paylink-form { border-top: 1px solid var(--border); margin-top: 1.25rem; padding-top: 1.25rem; }
+.paylink-form h2 { font-size: 1.05rem; margin: 0; }
+.paylink-methods { display: flex; flex-wrap: wrap; gap: .6rem; }
+.paylink-methods .btn { flex: 1 1 12rem; justify-content: center; }
+.paylink-url input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.paylink-share h2 { display: flex; align-items: center; gap: .4rem; font-size: 1rem; margin: 0; }

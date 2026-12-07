@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="page-head">
+  <div><h1>{{.T "nav.paylinks"}}</h1><p class="muted">{{.T "paylink.intro"}}</p></div>
+  <div class="actions"><a class="btn btn-primary" href="{{.CPath "/payment-links/new"}}">{{template "icon" "plus"}}{{.T "paylink.new"}}</a></div>
+</div>
+{{if .Data}}
+<div class="card flush">
+<div class="table-wrap">
+<table class="table table-click">
+  <thead><tr><th>{{.T "field.name"}}</th><th>{{.T "invoice.status"}}</th><th class="r">{{.T "paylink.uses"}}</th><th class="r">{{.T "recurring.amount"}}</th></tr></thead>
+  <tbody>
+  {{range .Data}}
+  <tr class="{{if not .Active}}is-archived{{end}}">
+    <td><a class="row-link row-link-plain" href="{{$.CPath "/payment-links/%d" .ID}}">{{.Name}}</a></td>
+    <td>{{if .Active}}<span class="badge badge-paid">{{$.T "paylink.active"}}</span>{{else}}<span class="badge badge-void">{{$.T "paylink.inactive"}}</span>{{end}}</td>
+    <td class="r nowrap">{{$.T "paylink.uses_count" .Paid .Uses}}</td>
+    <td class="r nowrap"><strong>{{$.Money .Amount .Currency}}</strong></td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+</div>
+{{else}}
+<div class="empty big">{{template "icon" "link"}}<h2>{{.T "paylink.empty_title"}}</h2><p class="muted">{{.T "paylink.empty_body"}}</p><a class="btn btn-primary" href="{{.CPath "/payment-links/new"}}">{{.T "paylink.new"}}</a></div>
+{{end}}
+{{end}}

@@ -1,0 +1,65 @@
+{{define "content"}}
+{{$d := .Data}}{{$l := $d.L}}
+<div class="page-head">
+  <div>
+    <a class="back" href="{{.CPath "/payment-links"}}">← {{.T "nav.paylinks"}}</a>
+    <h1>{{if $d.IsNew}}{{.T "paylink.new"}}{{else}}{{$l.Name}} {{if $l.Active}}<span class="badge badge-paid">{{.T "paylink.active"}}</span>{{else}}<span class="badge badge-void">{{.T "paylink.inactive"}}</span>{{end}}{{end}}</h1>
+  </div>
+  {{if not $d.IsNew}}
+  <div class="actions">
+    {{if $l.Active}}<a class="btn" href="/l/{{$l.Token}}" target="_blank" rel="noopener">{{template "icon" "external"}}{{.T "paylink.open"}}</a>{{end}}
+    <form method="post" action="{{.CPath "/payment-links/%d/toggle" $l.ID}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" type="submit">{{if $l.Active}}{{.T "paylink.disable"}}{{else}}{{.T "paylink.enable"}}{{end}}</button></form>
+  </div>
+  {{end}}
+</div>
+
+{{if not $d.IsNew}}
+<section class="card stack paylink-share">
+  <h2>{{template "icon" "link"}}{{.T "paylink.share"}}</h2>
+  {{if $l.Active}}
+  <div class="row paylink-url"><input readonly value="{{$d.URL}}" aria-label="{{.T "paylink.share"}}" data-select-all><button type="button" class="btn btn-primary" data-copy="{{$d.URL}}">{{template "icon" "copy"}}{{.T "action.copy"}}</button></div>
+  <p class="hint">{{.T "paylink.share_hint"}}</p>
+  {{if $d.Methods}}<p class="small">{{.T "paylink.offers"}} {{range $i, $m := $d.Methods}}{{if $i}}, {{end}}{{$.TS "paylink.method_" $m}}{{end}}</p>
+  {{else}}<p class="danger small">{{.T "paylink.err_methods"}}</p>{{end}}
+  {{else}}<p class="muted">{{.T "paylink.disabled_hint"}}</p>{{end}}
+</section>
+{{end}}
+
+<form method="post" class="invoice-editor stack" data-invoice-form>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="card stack">
+    <div class="grid-4">
+      <div class="field span-2"><label for="name">{{.T "paylink.name"}}</label><input id="name" name="name" required maxlength="200" value="{{$l.Name}}" placeholder="{{.T "paylink.name_ph"}}" aria-describedby="name_hint"><p class="hint" id="name_hint">{{.T "paylink.name_hint"}}</p></div>
+      <div class="field"><label for="currency">{{.T "field.currency"}}</label>
+        <select id="currency" name="currency" data-currency-select>{{range currencies}}<option {{if eq . $l.Currency}}selected{{end}}>{{.}}</option>{{end}}</select></div>
+      <div class="field"><label for="lang">{{.T "field.doc_language"}}</label>
+        <select id="lang" name="lang"><option value="">{{.T "paylink.lang_company"}}</option>{{range langs}}<option value="{{.}}" {{if eq . $l.Lang}}selected{{end}}>{{$.TS "lang." .}}</option>{{end}}</select></div>
+    </div>
+    <div class="grid-2">
+      <div>{{template "paymentmethods" (dict "P" $ "Banks" $d.Banks "Sel" $l.BankAccountID "Card" $l.CardPayment "PayPal" $l.PayPalPayment)}}
+        <p class="hint">{{.T "paylink.methods_hint"}}</p></div>
+      <div class="field"><label for="due_days">{{.T "field.payment_terms"}}</label><span class="suffix-input"><input id="due_days" name="due_days" type="number" min="0" max="365" value="{{$l.DueDays}}"><span>{{.T "unit.days"}}</span></span>
+        <p class="hint">{{.T "paylink.due_hint"}}</p></div>
+    </div>
+  </div>
+
+  <div class="card">{{template "lines" (dict "P" $ "Lines" $l.Lines "Currency" $l.Currency "DefaultBP" .Company.DefaultTaxBP)}}</div>
+
+  <div class="card stack">
+    <div class="field"><label for="notes">{{.T "invoice.notes"}}</label><textarea id="notes" name="notes" rows="3" maxlength="4000">{{$l.Notes}}</textarea></div>
+  </div>
+  <div class="form-actions sticky-actions"><button class="btn btn-primary" type="submit">{{if $d.IsNew}}{{.T "paylink.create"}}{{else}}{{.T "action.save"}}{{end}}</button></div>
+</form>
+
+{{if not $d.IsNew}}
+<section class="card flush">
+  <div class="card-head pad"><h2>{{.T "paylink.invoices"}}</h2></div>
+  {{if $d.Invoices}}{{template "invoice_table" (dict "P" $ "Invoices" $d.Invoices)}}{{else}}<p class="empty-inline pad">{{.T "paylink.none_yet"}}</p>{{end}}
+  <p class="hint pad">{{.T "paylink.void_hint"}}</p>
+</section>
+<form method="post" action="{{.CPath "/payment-links/%d/delete" $l.ID}}" class="danger-zone" data-confirm="{{.T "paylink.delete_confirm"}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button class="btn btn-danger-ghost btn-sm" type="submit">{{template "icon" "trash"}}{{.T "paylink.delete"}}</button>
+</form>
+{{end}}
+{{end}}

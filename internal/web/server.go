@@ -114,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /paypal/{token}/capture", s.h(s.publicPayPalCapture))
 	m.HandleFunc("GET /paypal/{token}", s.h(s.publicPayPal))
 	m.HandleFunc("GET /paypal/{token}/return", s.h(s.publicPayPalReturn))
+	m.HandleFunc("GET /l/{token}", s.h(s.publicLink))
+	m.HandleFunc("POST /l/{token}", s.h(s.publicLinkSubmit))
 	m.HandleFunc("GET /card/{token}", s.h(s.publicCard))
 	m.HandleFunc("GET /card/{token}/setup", s.h(s.publicCardSetup))
 	m.HandleFunc("POST /webhooks/stripe/{pid}", s.stripeWebhook)
@@ -200,6 +202,14 @@ func (s *Server) Handler() http.Handler {
 	c("POST /c/{cid}/invoices/{id}/reminders", s.invoiceToggleReminders)
 	c("POST /c/{cid}/invoices/{id}/bank", s.invoiceSetBank)
 	c("POST /c/{cid}/invoices/{id}/charge", s.invoiceCharge)
+
+	c("GET /c/{cid}/payment-links", s.payLinkList)
+	c("GET /c/{cid}/payment-links/new", s.payLinkForm)
+	c("POST /c/{cid}/payment-links/new", s.payLinkSave)
+	c("GET /c/{cid}/payment-links/{id}", s.payLinkForm)
+	c("POST /c/{cid}/payment-links/{id}", s.payLinkSave)
+	c("POST /c/{cid}/payment-links/{id}/toggle", s.payLinkToggle)
+	c("POST /c/{cid}/payment-links/{id}/delete", s.payLinkDelete)
 
 	c("GET /c/{cid}/recurring", s.recurringList)
 	c("GET /c/{cid}/recurring/new", s.recurringForm)

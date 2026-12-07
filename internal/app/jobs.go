@@ -32,6 +32,7 @@ func (a *App) RunScheduler(ctx context.Context) {
 		}},
 		{name: "paypal-reconcile", every: 10 * time.Minute, delay: 50 * time.Second, fn: a.ReconcilePayPal},
 		{name: "reminders", every: time.Hour, delay: 2 * time.Minute, fn: a.RunReminders},
+		{name: "payment-links", every: time.Hour, delay: 3 * time.Minute, fn: a.VoidAbandonedLinkInvoices},
 		{name: "maintenance", every: 24 * time.Hour, delay: 5 * time.Minute, fn: a.Maintenance},
 		{name: "updates", every: 6 * time.Hour, delay: 45 * time.Second, fn: func(ctx context.Context) {
 			if a.Updater != nil && a.Updater.Status().Enabled {

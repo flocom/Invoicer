@@ -54,6 +54,7 @@
       <a href="{{.CPath "/invoices"}}" {{if eq .Nav "invoices"}}class="active"{{end}}>{{template "icon" "file"}}{{.T "nav.invoices"}}</a>
       <a href="{{.CPath "/clients"}}" {{if eq .Nav "clients"}}class="active"{{end}}>{{template "icon" "users"}}{{.T "nav.clients"}}</a>
       <a href="{{.CPath "/recurring"}}" {{if eq .Nav "recurring"}}class="active"{{end}}>{{template "icon" "repeat"}}{{.T "nav.recurring"}}</a>
+      <a href="{{.CPath "/payment-links"}}" {{if eq .Nav "paylinks"}}class="active"{{end}}>{{template "icon" "link"}}{{.T "nav.paylinks"}}</a>
       {{if .User.IsAdmin}}<a href="{{.CPath "/settings"}}" {{if eq .Nav "settings"}}class="active"{{end}}>{{template "icon" "settings"}}{{.T "nav.company_settings"}}</a>{{end}}
     </nav>
     {{end}}
