@@ -460,4 +460,35 @@ UPDATE recurring SET last_error = ''
 	`
 ALTER TABLE clients ADD COLUMN phone TEXT NOT NULL DEFAULT '';
 `,
+	// 19 — payment links: a public page where anyone fills in their own
+	// details, gets an invoice and pays it
+	`
+CREATE TABLE payment_links (
+	id              INTEGER PRIMARY KEY,
+	company_id      INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+	name            TEXT NOT NULL,
+	token           TEXT NOT NULL UNIQUE,
+	currency        TEXT NOT NULL,
+	lang            TEXT NOT NULL DEFAULT '',
+	due_days        INTEGER NOT NULL DEFAULT 0,
+	notes           TEXT NOT NULL DEFAULT '',
+	bank_account_id INTEGER NOT NULL DEFAULT 0,
+	card_payment    INTEGER NOT NULL DEFAULT 0,
+	paypal_payment  INTEGER NOT NULL DEFAULT 0,
+	active          INTEGER NOT NULL DEFAULT 1,
+	created_at      INTEGER NOT NULL
+);
+CREATE INDEX payment_links_company ON payment_links(company_id);
+CREATE TABLE payment_link_lines (
+	id          INTEGER PRIMARY KEY,
+	link_id     INTEGER NOT NULL REFERENCES payment_links(id) ON DELETE CASCADE,
+	position    INTEGER NOT NULL,
+	description TEXT NOT NULL,
+	quantity    INTEGER NOT NULL,
+	unit_price  INTEGER NOT NULL,
+	tax_bp      INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE invoices ADD COLUMN payment_link_id INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX invoices_payment_link ON invoices(payment_link_id) WHERE payment_link_id != 0;
+`,
 }
