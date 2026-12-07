@@ -155,6 +155,7 @@
   // postal addresses: swisstopo (CH), OpenStreetMap or Google (elsewhere)
   document.querySelectorAll("textarea[data-address]").forEach(function (ta) {
     var session = token();
+    var api = ta.getAttribute("data-address") || "/api/address"; // public pages give their own endpoint
     autocomplete(ta, {
       min: 3,
       query: function () {
@@ -166,7 +167,7 @@
       fetch: function (q) {
         var langSel = ta.form && ta.form.querySelector("select[name=lang]");
         var lang = langSel ? "&lang=" + encodeURIComponent(langSel.value) : "";
-        return getJSON("/api/address?q=" + encodeURIComponent(q) + "&s=" + session + lang).then(function (r) {
+        return getJSON(api + "?q=" + encodeURIComponent(q) + "&s=" + session + lang).then(function (r) {
           return { items: r.suggestions || [], footer: r.attribution };
         });
       },
@@ -177,7 +178,7 @@
           session = token(); // a Google session ends with the selection
         };
         if (it.lines && it.lines.length) fill(it.lines);
-        else if (it.id) getJSON("/api/address/place?id=" + encodeURIComponent(it.id) + "&s=" + session).then(function (r) { fill(r.lines || [it.label]); });
+        else if (it.id) getJSON(api + "/place?id=" + encodeURIComponent(it.id) + "&s=" + session).then(function (r) { fill(r.lines || [it.label]); });
       },
     });
   });

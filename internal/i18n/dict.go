@@ -983,4 +983,5 @@ var featuresUI = [][3]string{
 	{"paylink.err_email", "Enter a valid e-mail address.", "Indiquez une adresse e-mail valide."},
 	{"paylink.err_address", "Enter your address.", "Indiquez votre adresse."},
 	{"paylink.err_method", "This payment method is not available, choose another one.", "Ce moyen de paiement n'est pas disponible, choisissez-en un autre."},
+	{"paylink.address_hint", "Start typing to pick your address from the suggestions.", "Commencez à taper pour choisir votre adresse dans les suggestions."},
 }

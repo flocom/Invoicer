@@ -113,3 +113,21 @@ func (s *Server) publicLinkSubmit(c *Ctx) error {
 	http.Redirect(c.W, c.R, to, http.StatusSeeOther)
 	return nil
 }
+
+// publicLinkAddress suggests addresses to the payer of an active link
+// (limited per visitor and per link: the lookups may be paid, e.g. Google).
+func (s *Server) publicLinkAddress(c *Ctx) error {
+	l, co, err := s.loadLink(c)
+	if err != nil || !l.Active {
+		return c.json(404, map[string]string{"error": "not found"})
+	}
+	return s.addressLookup(c, []string{"addr:" + c.RL, "addr-link:" + l.Token}, []int{30, 120}, app.LinkLang(co, l))
+}
+
+func (s *Server) publicLinkAddressPlace(c *Ctx) error {
+	l, co, err := s.loadLink(c)
+	if err != nil || !l.Active {
+		return c.json(404, map[string]string{"error": "not found"})
+	}
+	return s.addressResolve(c, []string{"addr:" + c.RL, "addr-link:" + l.Token}, []int{30, 120}, app.LinkLang(co, l))
+}
