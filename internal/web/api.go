@@ -34,20 +34,39 @@ func attribution(cfg geo.Config) string {
 
 // addressSearch proxies address autocompletion (authenticated users only).
 func (s *Server) addressSearch(c *Ctx) error {
+	lang := c.Lang
+	if l := c.R.URL.Query().Get("lang"); l == "en" || l == "fr" {
+		lang = l // the client's document language (country line)
+	}
+	return s.addressLookup(c, []string{"addr:" + itoa(c.User.ID)}, []int{60}, lang)
+}
+
+// addressPlace resolves a Google suggestion into address lines.
+func (s *Server) addressPlace(c *Ctx) error {
+	return s.addressResolve(c, []string{"addr:" + itoa(c.User.ID)}, []int{60}, c.Lang)
+}
+
+// addrAllowed spends one request of every rate limit (per minute).
+func (s *Server) addrAllowed(keys []string, perMinute []int) bool {
+	for i, k := range keys {
+		if !s.limiter.allow(k, perMinute[i], time.Minute) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) addressLookup(c *Ctx, keys []string, perMinute []int, lang string) error {
 	cfg := s.App.AddressConfig()
 	if !cfg.Enabled() {
 		return c.json(200, map[string]any{"suggestions": []any{}})
 	}
-	if !s.limiter.allow("addr:"+itoa(c.User.ID), 60, time.Minute) {
+	if !s.addrAllowed(keys, perMinute) {
 		return c.json(429, map[string]string{"error": "rate limited"})
 	}
 	q := c.R.URL.Query()
 	ctx, cancel := context.WithTimeout(c.R.Context(), 6*time.Second)
 	defer cancel()
-	lang := c.Lang
-	if l := q.Get("lang"); l == "en" || l == "fr" {
-		lang = l // the client's document language (country line)
-	}
 	res, err := geo.Search(ctx, cfg, q.Get("q"), lang, q.Get("s"))
 	if err != nil {
 		return c.json(502, map[string]string{"error": "lookup failed"})
@@ -58,19 +77,18 @@ func (s *Server) addressSearch(c *Ctx) error {
 	return c.json(200, map[string]any{"suggestions": res, "attribution": attribution(cfg)})
 }
 
-// addressPlace resolves a Google suggestion into address lines.
-func (s *Server) addressPlace(c *Ctx) error {
+func (s *Server) addressResolve(c *Ctx, keys []string, perMinute []int, lang string) error {
 	cfg := s.App.AddressConfig()
 	if cfg.Provider != geo.ProviderGoogle || cfg.GoogleKey == "" {
 		return c.json(404, map[string]string{"error": "not available"})
 	}
-	if !s.limiter.allow("addr:"+itoa(c.User.ID), 60, time.Minute) {
+	if !s.addrAllowed(keys, perMinute) {
 		return c.json(429, map[string]string{"error": "rate limited"})
 	}
 	q := c.R.URL.Query()
 	ctx, cancel := context.WithTimeout(c.R.Context(), 6*time.Second)
 	defer cancel()
-	lines, err := geo.Place(ctx, cfg.GoogleKey, q.Get("id"), c.Lang, q.Get("s"))
+	lines, err := geo.Place(ctx, cfg.GoogleKey, q.Get("id"), lang, q.Get("s"))
 	if err != nil {
 		return c.json(502, map[string]string{"error": "lookup failed"})
 	}

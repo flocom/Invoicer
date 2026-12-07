@@ -116,6 +116,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /paypal/{token}/return", s.h(s.publicPayPalReturn))
 	m.HandleFunc("GET /l/{token}", s.h(s.publicLink))
 	m.HandleFunc("POST /l/{token}", s.h(s.publicLinkSubmit))
+	m.HandleFunc("GET /l/{token}/address", s.h(s.publicLinkAddress))
+	m.HandleFunc("GET /l/{token}/address/place", s.h(s.publicLinkAddressPlace))
 	m.HandleFunc("GET /card/{token}", s.h(s.publicCard))
 	m.HandleFunc("GET /card/{token}/setup", s.h(s.publicCardSetup))
 	m.HandleFunc("POST /webhooks/stripe/{pid}", s.stripeWebhook)

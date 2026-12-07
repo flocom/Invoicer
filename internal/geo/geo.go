@@ -357,6 +357,9 @@ func googleRequest(ctx context.Context, key, method, u string, body any, fieldMa
 	return json.Unmarshal(raw, out)
 }
 
+// GoogleBase is the Places API (replaced in tests).
+var GoogleBase = "https://places.googleapis.com"
+
 var sessionRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 var placeIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{10,300}$`)
 
@@ -375,7 +378,7 @@ func searchGoogle(ctx context.Context, key, q, lang, session string) ([]Suggesti
 			} `json:"placePrediction"`
 		} `json:"suggestions"`
 	}
-	if err := googleRequest(ctx, key, http.MethodPost, "https://places.googleapis.com/v1/places:autocomplete", body, "", &res); err != nil {
+	if err := googleRequest(ctx, key, http.MethodPost, GoogleBase+"/v1/places:autocomplete", body, "", &res); err != nil {
 		return nil, err
 	}
 	var out []Suggestion
@@ -405,7 +408,7 @@ func Place(ctx context.Context, key, id, lang, session string) ([]string, error)
 	var res struct {
 		FormattedAddress string `json:"formattedAddress"`
 	}
-	if err := googleRequest(ctx, key, http.MethodGet, "https://places.googleapis.com/v1/places/"+url.PathEscape(id)+"?"+v.Encode(),
+	if err := googleRequest(ctx, key, http.MethodGet, GoogleBase+"/v1/places/"+url.PathEscape(id)+"?"+v.Encode(),
 		nil, "formattedAddress", &res); err != nil {
 		return nil, err
 	}
