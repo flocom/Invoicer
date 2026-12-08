@@ -322,6 +322,45 @@ func (s *Store) SaveDraft(inv *Invoice) error {
 	})
 }
 
+// EditableIssued tells whether an issued invoice can still be changed:
+// open and nothing paid yet. It keeps its number.
+func (i *Invoice) EditableIssued() bool { return i.Status == StatusOpen && i.AmountPaid == 0 }
+
+// UpdateIssued changes an issued invoice that nothing has been paid on yet:
+// content, dates and payment methods; the number stays, the client's
+// details are taken again (the client may have changed) and checkout
+// sessions or PayPal orders started for the old amount must be dropped by
+// the caller.
+func (s *Store) UpdateIssued(inv *Invoice) error {
+	inv.Subtotal, inv.TaxTotal, inv.Total = ComputeTotals(inv.Lines)
+	return withTx(context.Background(), s.DB, func(tx *sql.Tx) error {
+		var cl Client
+		if err := tx.QueryRow(`SELECT name, contact_name, address, email, tax_id FROM clients WHERE id = ?`, inv.ClientID).
+			Scan(&cl.Name, &cl.ContactName, &cl.Address, &cl.Email, &cl.TaxID); err != nil {
+			return notFound(err)
+		}
+		buyer, _ := json.Marshal(Party{Name: cl.Name, ContactName: cl.ContactName, Address: cl.Address, Email: cl.Email, TaxID: cl.TaxID})
+		res, err := tx.Exec(`UPDATE invoices SET client_id=?, currency=?, lang=?, issue_date=?, due_date=?, subtotal=?, tax_total=?,
+			total=?, notes=?, reminders_enabled=?, bank_account_id=?, card_payment=?, paypal_payment=?, client_snapshot=?, updated_at=?
+			WHERE id=? AND company_id=? AND status='open' AND amount_paid=0`,
+			inv.ClientID, inv.Currency, inv.Lang, inv.IssueDate, inv.DueDate, inv.Subtotal, inv.TaxTotal, inv.Total, inv.Notes,
+			b2i(inv.RemindersEnabled), inv.BankAccountID, b2i(inv.CardPayment), b2i(inv.PayPalPayment), string(buyer), now(), inv.ID, inv.CompanyID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrNotEditable
+		}
+		if _, err := tx.Exec(`UPDATE paypal_orders SET status = 'failed' WHERE invoice_id = ? AND status = 'created'`, inv.ID); err != nil {
+			return err
+		}
+		return insertLines(tx, inv.ID, inv.Lines)
+	})
+}
+
+// ErrNotEditable: the invoice was paid (even partly) or voided meanwhile.
+var ErrNotEditable = errors.New("only unpaid invoices can be changed")
+
 // Issue finalises a draft: assigns the next sequential number for the year of
 // the issue date and freezes buyer/seller identities.
 func (s *Store) Issue(companyID, id int64) (*Invoice, error) {

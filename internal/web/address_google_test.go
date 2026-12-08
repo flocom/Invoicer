@@ -31,7 +31,7 @@ func TestGoogleAddressAutocomplete(t *testing.T) {
 			var body map[string]any
 			b, _ := io.ReadAll(r.Body)
 			json.Unmarshal(b, &body)
-			io.WriteString(w, `{"suggestions":[{"placePrediction":{"placeId":"ChIJplace0001","text":{"text":"Rue du Rhône 12, Genève, Suisse ` + body["languageCode"].(string) + `"}}}]}`)
+			io.WriteString(w, `{"suggestions":[{"placePrediction":{"placeId":"ChIJplace0001","text":{"text":"Rue du Rhône 12, Genève, Suisse `+body["languageCode"].(string)+`"}}}]}`)
 		case r.Method == "GET" && r.URL.Path == "/v1/places/ChIJplace0001":
 			io.WriteString(w, `{"formattedAddress":"Rue du Rhône 12, 1204 Genève, Suisse"}`)
 		default:

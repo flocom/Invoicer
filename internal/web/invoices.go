@@ -122,7 +122,7 @@ func (s *Server) invoiceForm(c *Ctx) error {
 		if err != nil {
 			return err
 		}
-		if inv.Status != store.StatusDraft {
+		if inv.Status != store.StatusDraft && !inv.EditableIssued() {
 			c.bad("invoice.not_editable")
 			return c.redirect(c.cpath("/invoices/%d", id))
 		}
@@ -212,11 +212,14 @@ func (s *Server) invoiceSave(c *Ctx) error {
 		if inv, err = s.Store.Invoice(co.ID, id); err != nil {
 			return err
 		}
-		if inv.Status != store.StatusDraft {
-			return errForbidden
+		if inv.Status != store.StatusDraft && !inv.EditableIssued() {
+			c.bad("invoice.not_editable")
+			return c.redirect(c.cpath("/invoices/%d", id))
 		}
 		isNew = false
 	}
+	issued := !isNew && inv.Status != store.StatusDraft
+	origYear := inv.IssueDate[:min(4, len(inv.IssueDate))]
 	clientID, _ := strconv.ParseInt(c.form("client_id"), 10, 64)
 	inv.ClientID = clientID
 	inv.Currency = c.form("currency")
@@ -255,6 +258,9 @@ func (s *Server) invoiceSave(c *Ctx) error {
 	if lerr != nil {
 		return fail(lerr.Error())
 	}
+	if issued {
+		return s.saveIssued(c, inv, origYear, fail)
+	}
 	if err := s.Store.SaveDraft(inv); err != nil {
 		return err
 	}
@@ -268,6 +274,31 @@ func (s *Server) invoiceSave(c *Ctx) error {
 		return s.doSend(c, inv.ID, "")
 	}
 	c.ok("invoice.saved")
+	return c.redirect(c.cpath("/invoices/%d", inv.ID))
+}
+
+// saveIssued records the changes made to an issued invoice nothing has been
+// paid on yet. Its number belongs to the year of issue, so the issue date
+// stays in that year. Payments started for the old amount are dropped and
+// the client can be sent the new version.
+func (s *Server) saveIssued(c *Ctx, inv *store.Invoice, origYear string, fail func(string) error) error {
+	if !strings.HasPrefix(inv.IssueDate, origYear) {
+		return fail("invoice.edit_year")
+	}
+	if err := s.Store.UpdateIssued(inv); errors.Is(err, store.ErrNotEditable) {
+		c.bad("invoice.not_editable")
+		return c.redirect(c.cpath("/invoices/%d", inv.ID))
+	} else if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 20*time.Second)
+	s.App.ExpireSessions(ctx, c.Company, inv.ID, "")
+	cancel()
+	c.audit("invoice.edited", inv.Number)
+	if c.form("action") == "send" {
+		return s.doSend(c, inv.ID, "")
+	}
+	c.ok("invoice.edited")
 	return c.redirect(c.cpath("/invoices/%d", inv.ID))
 }
 

@@ -190,12 +190,9 @@ func TestEndToEnd(t *testing.T) {
 	b.post("/c/1/invoices/1/issue", nil)
 	year := today[:4]
 	b.must("AC-" + year + "-0001")
-	// issued invoices are frozen
-	b.post("/c/1/invoices/1/edit", url.Values{"client_id": {"1"}, "currency": {"EUR"}, "lang": {"fr"}, "issue_date": {today}, "due_date": {due},
-		"line_desc": {"x"}, "line_qty": {"1"}, "line_price": {"1"}, "line_tax": {"0"}})
-	if b.status != 403 {
-		t.Fatalf("editing an issued invoice should be forbidden, got %d", b.status)
-	}
+	// an issued invoice nothing has been paid on can still be edited (see TestEditIssuedInvoice)
+	b.get("/c/1/invoices/1/edit")
+	b.must("Edit invoice AC-" + year + "-0001")
 
 	// second invoice gets 0002
 	b.post("/c/1/invoices/new", url.Values{"client_id": {"1"}, "currency": {"USD"}, "lang": {"en"}, "issue_date": {today}, "due_date": {due},
