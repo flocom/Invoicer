@@ -3,9 +3,10 @@
 <div class="page-head">
   <div>
     <a class="back" href="{{if $d.IsNew}}{{.CPath "/invoices"}}{{else}}{{.CPath "/invoices/%d" $inv.ID}}{{end}}">← {{.T "action.back"}}</a>
-    <h1>{{if $d.IsNew}}{{.T "invoice.new"}}{{else}}{{.T "invoice.edit_draft"}}{{end}}</h1>
+    <h1>{{if $d.IsNew}}{{.T "invoice.new"}}{{else if $inv.Number}}{{.T "invoice.edit_issued" $inv.Number}}{{else}}{{.T "invoice.edit_draft"}}{{end}}</h1>
   </div>
 </div>
+{{if and (not $d.IsNew) $inv.Number}}<div class="note warn">{{template "icon" "edit"}}<span>{{.T "invoice.edit_issued_note" $inv.Number}}</span></div>{{end}}
 {{if not $d.Clients}}
 <div class="empty big">{{template "icon" "users"}}<h2>{{.T "invoice.need_client"}}</h2><a class="btn btn-primary" href="{{.CPath "/clients/new?next=%s" (.CPath "/invoices/new")}}">{{.T "client.new"}}</a></div>
 {{else}}
@@ -36,6 +37,10 @@
   </div>
 
   <div class="form-actions sticky-actions">
+    {{if and (not $d.IsNew) $inv.Number}}
+    <button class="btn {{if not $d.CanSend}}btn-primary{{end}}" type="submit" name="action" value="save">{{.T "invoice.save_changes"}}</button>
+    {{if $d.CanSend}}<button class="btn btn-primary" type="submit" name="action" value="send">{{template "icon" "send"}}{{.T "invoice.save_resend"}}</button>{{end}}
+    {{else}}
     <button class="btn" type="submit" name="action" value="save">{{.T "invoice.save_draft"}}</button>
     {{if $d.CanSend}}
     <details class="menu menu-up">
@@ -48,6 +53,7 @@
     </details>
     {{else}}
     <button class="btn btn-primary" type="submit" name="action" value="issue" data-confirm="{{.T "invoice.issue_confirm"}}">{{.T "invoice.save_issue"}}</button>
+    {{end}}
     {{end}}
   </div>
 </form>

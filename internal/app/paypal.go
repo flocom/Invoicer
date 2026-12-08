@@ -202,6 +202,9 @@ func (a *App) ApplyPayPalOrder(ctx context.Context, co *store.Company, orderID s
 	if known.Status == "complete" {
 		return true, nil
 	}
+	if known.Status == "failed" {
+		return false, ErrPayPalChanged // e.g. started before the invoice was changed
+	}
 	inv, err := a.Store.Invoice(co.ID, known.InvoiceID)
 	if err != nil {
 		return false, err

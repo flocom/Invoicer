@@ -9,7 +9,7 @@
   <div class="actions">
     <a class="btn" href="{{.CPath "/invoices/%d/pdf" $inv.ID}}" target="_blank" rel="noopener">{{template "icon" "file"}}{{.T "action.preview_pdf"}}</a>
     <a class="btn" href="{{.CPath "/invoices/%d/pdf?dl=1" $inv.ID}}">{{template "icon" "download"}}PDF</a>
-    {{if eq $inv.Status "draft"}}
+    {{if or (eq $inv.Status "draft") $inv.EditableIssued}}
       <a class="btn" href="{{.CPath "/invoices/%d/edit" $inv.ID}}">{{template "icon" "edit"}}{{.T "action.edit"}}</a>
     {{end}}
   </div>
