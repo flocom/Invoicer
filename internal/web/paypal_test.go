@@ -31,10 +31,11 @@ type fakePayPal struct {
 	trackErr bool                      // the tracking API fails
 	payers   map[string]map[string]any // id → payer details sent with the order
 	rejected int                       // orders refused for their payer details
+	outcome  map[string]string         // id → capture status forced (DECLINED, PENDING)
 }
 
 func newFakePayPal(t *testing.T) *fakePayPal {
-	f := &fakePayPal{orders: map[string]map[string]any{}, payers: map[string]map[string]any{}, landing: map[string]string{}, status: map[string]string{}, hooks: map[string]string{}}
+	f := &fakePayPal{orders: map[string]map[string]any{}, payers: map[string]map[string]any{}, landing: map[string]string{}, status: map[string]string{}, hooks: map[string]string{}, outcome: map[string]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -62,7 +63,16 @@ func newFakePayPal(t *testing.T) *fakePayPal {
 			o := f.orders[id]
 			unit := map[string]any{"custom_id": o["custom_id"], "amount": o["amount"]}
 			if f.status[id] == "COMPLETED" {
-				unit["payments"] = map[string]any{"captures": []map[string]any{{"id": "CAP-" + id, "status": "COMPLETED", "amount": o["amount"]}}}
+				c := map[string]any{"id": "CAP-" + id, "status": "COMPLETED", "amount": o["amount"]}
+				switch f.outcome[id] {
+				case "DECLINED":
+					c["status"] = "DECLINED"
+					c["processor_response"] = map[string]string{"response_code": "5120", "avs_code": "N", "cvv_code": "M"}
+				case "PENDING":
+					c["status"] = "PENDING"
+					c["status_details"] = map[string]string{"reason": "PENDING_REVIEW"}
+				}
+				unit["payments"] = map[string]any{"captures": []map[string]any{c}}
 			}
 			b, _ := json.Marshal(map[string]any{"id": id, "status": f.status[id], "purchase_units": []any{unit},
 				"links": []map[string]string{{"rel": "payer-action", "href": "https://www.paypal.test/checkoutnow?token=" + id}}})
@@ -467,4 +477,67 @@ func TestPayPalCardFieldsOnThePaymentPage(t *testing.T) {
 	if code, _ = anon.postJS("/paypal/"+inv.PublicToken+"/capture", "order=ORDER999"); code != 404 {
 		t.Fatalf("unknown order: %d", code)
 	}
+}
+
+// A card refused by its bank is told to the client, with PayPal's own card
+// page offered instead, and the bank's reason is written in the payments
+// log; a payment PayPal holds for review is not called a refusal.
+func TestPayPalCardFieldsDeclinedOrHeld(t *testing.T) {
+	e := newEnv(t)
+	pp := newFakePayPal(t)
+	b := setupOwner(t, e)
+	b.post("/companies/new", url.Values{"name": {"Alpha"}, "currency": {"USD"}, "lang": {"en"}})
+	e.app.Store.SetSetting("base_url", e.srv.URL)
+	b.post("/c/1/clients/new", url.Values{"name": {"Initech"}, "lang": {"en"}, "contact_name": {"Cody Meyer"},
+		"address": {"1600 Main Street\nAustin, TX 78701\nUnited States"}})
+	b.post("/c/1/settings/paypal", url.Values{"paypal_client_id": {"cid"}, "paypal_secret": {"sec"}, "paypal_card": {"1"}})
+	b.post("/c/1/invoices/new", url.Values{"client_id": {"1"}, "currency": {"USD"}, "lang": {"en"}, "issue_date": {e.app.Today()},
+		"due_date": {time.Now().AddDate(0, 0, 30).Format("2006-01-02")}, "line_desc": {"Work"}, "line_qty": {"1"},
+		"line_price": {"80"}, "line_tax": {"0"}, "action": {"issue"}, "paypal_payment": {"1"}})
+	inv, _ := e.app.Store.Invoice(1, 1)
+
+	anon := e.browser()
+	anon.get("/i/" + inv.PublicToken)
+	// the billing address goes with the card (address checks of US banks)
+	anon.must(`data-bill-country="US" data-bill-line1="1600 Main Street" data-bill-line2="" data-bill-city="Austin" data-bill-state="TX" data-bill-postal="78701"`)
+	anon.must(`data-pay-alt hidden><a class="btn btn-block" href="/paypal/` + inv.PublicToken + `?card=1"`)
+
+	// declined by the bank
+	_, out := anon.postJS("/paypal/"+inv.PublicToken+"/order", "")
+	id := out["id"]
+	pp.approve(id)
+	pp.outcome[id] = "DECLINED"
+	code, out := anon.postJS("/paypal/"+inv.PublicToken+"/capture", "order="+id)
+	if code != 402 || !strings.Contains(out["error"], "declined") {
+		t.Fatalf("declined capture: %d %v", code, out)
+	}
+	if got, _ := e.app.Store.Invoice(1, inv.ID); got.Status != store.StatusOpen || got.AmountPaid != 0 {
+		t.Fatalf("declined but recorded: %+v", got)
+	}
+	b.get("/c/1/invoices/1")
+	b.must("PayPal card payment declined (nothing charged)")
+	b.must("bank response 5120 INSUFFICIENT_FUNDS · AVS N · CVV M")
+	// the order is closed: a new attempt starts a new order
+	if o, _ := e.app.Store.PayPalOrder(id); o.Status != "failed" {
+		t.Fatalf("declined order still open: %s", o.Status)
+	}
+
+	// 3-D Secure not completed: refused too, and logged
+	_, out = anon.postJS("/paypal/"+inv.PublicToken+"/order", "")
+	if code, _ = anon.postJS("/paypal/"+inv.PublicToken+"/capture", "order="+out["id"]); code != 402 {
+		t.Fatalf("not approved: %d", code)
+	}
+	b.get("/c/1/invoices/1")
+	b.must("order not approved (status PAYER_ACTION_REQUIRED)")
+
+	// held by PayPal for review: shown as being processed, not as refused
+	_, out = anon.postJS("/paypal/"+inv.PublicToken+"/order", "")
+	id = out["id"]
+	pp.approve(id)
+	pp.outcome[id] = "PENDING"
+	if code, out = anon.postJS("/paypal/"+inv.PublicToken+"/capture", "order="+id); code != 200 || out["redirect"] != "/i/"+inv.PublicToken+"?paid=1" {
+		t.Fatalf("held capture: %d %v", code, out)
+	}
+	b.get("/c/1/invoices/1")
+	b.must("capture PENDING · PENDING_REVIEW")
 }

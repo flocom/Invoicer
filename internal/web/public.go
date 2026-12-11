@@ -62,7 +62,7 @@ func (s *Server) publicInvoice(c *Ctx) error {
 		scripts = append(scripts, "https://js.stripe.com/v3/")
 	}
 	if inv.PayPalPayable(co) && co.PayPalCard && !inv.CardPayable(co) {
-		d["PayPalFields"] = true
+		d["PayPalFields"], d["Billing"] = true, app.PayPalBilling(inv)
 		scripts = append(scripts, "https://www.paypal.com/sdk/js?"+url.Values{"client-id": {co.PayPalClientID}, "components": {"card-fields"},
 			"currency": {strings.ToUpper(inv.Currency)}, "intent": {"capture"}}.Encode())
 	}
@@ -171,18 +171,18 @@ func (s *Server) publicPayPalCapture(c *Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(c.R.Context(), 30*time.Second)
 	defer cancel()
-	paid, err := s.App.ApplyPayPalOrder(ctx, co, id)
+	_, err = s.App.PayPalCardCapture(ctx, co, inv, id)
 	switch {
 	case errors.Is(err, app.ErrPayPalChanged):
 		return c.json(http.StatusConflict, map[string]string{"error": i18n.T(lang, "public.paypal_changed")})
-	case paypal.HasIssue(err, "INSTRUMENT_DECLINED") || paypal.HasIssue(err, "PAYER_ACTION_REQUIRED"):
+	case errors.Is(err, app.ErrPayPalDeclined), errors.Is(err, app.ErrPayPalNotApproved):
+		slog.Warn("paypal card declined", "invoice", inv.ID, "order", id, "err", err)
 		return c.json(http.StatusPaymentRequired, map[string]string{"error": i18n.T(lang, "public.paypal_declined")})
 	case err != nil:
 		slog.Error("paypal card capture", "invoice", inv.ID, "order", id, "err", err)
 		return c.json(http.StatusBadGateway, map[string]string{"error": i18n.T(lang, "public.paypal_error")})
-	case !paid:
-		return c.json(http.StatusPaymentRequired, map[string]string{"error": i18n.T(lang, "public.paypal_declined")})
 	}
+	// paid, or held by PayPal for review: the page shows it as being processed
 	return c.json(http.StatusOK, map[string]string{"redirect": "/i/" + inv.PublicToken + "?paid=1"})
 }
 
@@ -270,8 +270,10 @@ func (s *Server) publicPayPalReturn(c *Ctx) error {
 	switch {
 	case errors.Is(err, app.ErrPayPalChanged):
 		back += "?paypal=changed"
-	case paypal.HasIssue(err, "INSTRUMENT_DECLINED") || paypal.HasIssue(err, "PAYER_ACTION_REQUIRED"):
+	case errors.Is(err, app.ErrPayPalDeclined):
 		back += "?paypal=declined"
+	case errors.Is(err, app.ErrPayPalNotApproved):
+		back += "?paid=1" // checked again by the follow-up
 	case err != nil:
 		slog.Error("paypal capture", "invoice", inv.ID, "order", orderID, "err", err)
 		back += "?paypal=error"
