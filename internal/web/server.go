@@ -112,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /pay/{token}/done", s.h(s.publicIntentDone))
 	m.HandleFunc("POST /paypal/{token}/order", s.h(s.publicPayPalOrder))
 	m.HandleFunc("POST /paypal/{token}/capture", s.h(s.publicPayPalCapture))
+	m.HandleFunc("POST /paypal/{token}/card-error", s.h(s.publicPayPalCardError))
 	m.HandleFunc("GET /paypal/{token}", s.h(s.publicPayPal))
 	m.HandleFunc("GET /paypal/{token}/return", s.h(s.publicPayPalReturn))
 	m.HandleFunc("GET /l/{token}", s.h(s.publicLink))

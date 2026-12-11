@@ -564,4 +564,24 @@ func TestPayPalCardFieldsDeclinedOrHeld(t *testing.T) {
 	}
 	b.get("/c/1/invoices/1")
 	b.must("capture PENDING · PENDING_REVIEW")
+
+	// refused by PayPal inside its card fields (no capture): the page shows
+	// a plain message and reports PayPal's code to the payments log, once
+	anon.get("/i/" + inv.PublicToken)
+	anon.must(`data-msg-declined="PayPal declined the payment`)
+	_, out = anon.postJS("/paypal/"+inv.PublicToken+"/order", "")
+	raw := `/v2/checkout/orders/` + out["id"] + `/confirm-payment-source returned status 422 (Corr ID: f1562163d2950). {"name":"UNPROCESSABLE_ENTITY","details":[{"issue":"PAYER_CANNOT_PAY","description":"Payer cannot pay for this transaction. <b>x</b>"}],"debug_id":"f1562163d2950"}`
+	for range 2 {
+		if code, _ = anon.postJS("/paypal/"+inv.PublicToken+"/card-error", "order="+out["id"]+"&error="+url.QueryEscape(raw)); code != 200 {
+			t.Fatalf("card error report: %d", code)
+		}
+	}
+	b.get("/c/1/invoices/1")
+	b.must("refused by PayPal in the card form: PAYER_CANNOT_PAY (debug_id f1562163d2950)")
+	if n := strings.Count(b.last, "PAYER_CANNOT_PAY"); n != 1 {
+		t.Fatalf("card error logged %d times", n)
+	}
+	if code, _ = anon.postJS("/paypal/"+inv.PublicToken+"/card-error", "order=ORDER999&error=x"); code != 404 {
+		t.Fatalf("report for another order: %d", code)
+	}
 }
