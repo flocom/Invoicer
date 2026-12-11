@@ -35,6 +35,15 @@ var countries = map[string][2]string{
 	"CI": {"Côte d'Ivoire", "Côte d'Ivoire"}, "CM": {"Cameroon", "Cameroun"}, "QA": {"Qatar", "Qatar"}, "TH": {"Thailand", "Thaïlande"},
 }
 
+// aliases are the other usual ways to write a country, notably those used
+// by Google's formatted addresses ("USA", "UK") (lower case, no dots).
+var aliases = map[string]string{
+	"usa": "US", "united states of america": "US", "etats-unis d'amerique": "US", "etats unis": "US",
+	"uk": "GB", "united kingdom": "GB", "great britain": "GB", "royaume uni": "GB", "england": "GB", "scotland": "GB", "wales": "GB",
+	"deutschland": "DE", "espana": "ES", "italia": "IT", "nederland": "NL", "schweiz": "CH", "svizzera": "CH",
+	"osterreich": "AT", "belgie": "BE", "uae": "AE", "united arab emirates": "AE",
+}
+
 // CountryCode recognises a country written on an address line, by its
 // English or French name or its ISO code ("Suisse", "Switzerland", "CH").
 // It returns "" when the line names no known country.
@@ -47,6 +56,9 @@ func CountryCode(line string) string {
 		if _, ok := countries[strings.ToUpper(key)]; ok {
 			return strings.ToUpper(key)
 		}
+	}
+	if cc, ok := aliases[strings.ReplaceAll(key, ".", "")]; ok {
+		return cc
 	}
 	for cc, n := range countries {
 		for _, name := range n {

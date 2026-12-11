@@ -34,7 +34,7 @@ func TestLiveSearch(t *testing.T) {
 
 func TestCountryCode(t *testing.T) {
 	for in, want := range map[string]string{"Suisse": "CH", " switzerland ": "CH", "ch": "CH", "ÉTATS-UNIS": "US",
-		"Royaume-Uni": "GB", "United Kingdom": "GB", "Côte d'Ivoire": "CI", "1204 Genève": "", "": "", "Atlantis": ""} {
+		"Royaume-Uni": "GB", "United Kingdom": "GB", "USA": "US", "U.S.A.": "US", "United States of America": "US", "UK": "GB", "Deutschland": "DE", "Österreich": "AT", "Côte d'Ivoire": "CI", "1204 Genève": "", "": "", "Atlantis": ""} {
 		if got := CountryCode(in); got != want {
 			t.Errorf("CountryCode(%q) = %q, want %q", in, got, want)
 		}

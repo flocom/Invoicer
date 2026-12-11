@@ -513,7 +513,7 @@ func TestPayPalCardFieldsDeclinedOrHeld(t *testing.T) {
 	b.post("/companies/new", url.Values{"name": {"Alpha"}, "currency": {"USD"}, "lang": {"en"}})
 	e.app.Store.SetSetting("base_url", e.srv.URL)
 	b.post("/c/1/clients/new", url.Values{"name": {"Initech"}, "lang": {"en"}, "contact_name": {"Cody Meyer"},
-		"address": {"1600 Main Street\nAustin, TX 78701\nUnited States"}})
+		"address": {"1600 Main Street\nAustin\nTX 78701\nUSA"}})
 	b.post("/c/1/settings/paypal", url.Values{"paypal_client_id": {"cid"}, "paypal_secret": {"sec"}, "paypal_card": {"1"}})
 	b.post("/c/1/invoices/new", url.Values{"client_id": {"1"}, "currency": {"USD"}, "lang": {"en"}, "issue_date": {e.app.Today()},
 		"due_date": {time.Now().AddDate(0, 0, 30).Format("2006-01-02")}, "line_desc": {"Work"}, "line_qty": {"1"},
