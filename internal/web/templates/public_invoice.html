@@ -74,7 +74,8 @@
     {{if or $d.StripeKey $d.PayPalFields}}
     <section class="paybox" id="pay-card" hidden data-paybox data-csrf="{{.CSRF}}" data-lang="{{.Lang}}" data-amount="{{$d.AmountCents}}" data-currency="{{$d.CurrencyLower}}"
       {{if $d.StripeKey}}data-stripe-key="{{$d.StripeKey}}" data-intent="/pay/{{$d.Token}}/intent" data-return="/pay/{{$d.Token}}/done" {{if $d.SavesCard}}data-save="1"{{end}}{{end}}
-      {{if $d.PayPalFields}}data-paypal-order="/paypal/{{$d.Token}}/order" data-paypal-capture="/paypal/{{$d.Token}}/capture"{{end}}>
+      {{if $d.PayPalFields}}data-paypal-order="/paypal/{{$d.Token}}/order" data-paypal-capture="/paypal/{{$d.Token}}/capture"
+        {{with $d.Billing}}{{if and .Country .PostalCode}}data-bill-country="{{.Country}}" data-bill-line1="{{.Street}}" data-bill-line2="{{.Street2}}" data-bill-city="{{.City}}" data-bill-state="{{.State}}" data-bill-postal="{{.PostalCode}}"{{end}}{{end}}{{end}}>
       <div class="paybox-head"><h3>{{template "icon" "card"}}{{.T "public.pay_card"}}</h3><span class="paybox-secure">{{template "icon" "lock"}}{{.T "public.card_secure"}}</span></div>
       {{if $d.StripeKey}}<div class="paybox-element" data-stripe-element></div>
       {{else}}<div class="paybox-fields">
@@ -84,6 +85,7 @@
         <div id="pp-card-cvv" class="pp-field"></div>
       </div>{{end}}
       <p class="paybox-error" data-pay-error role="alert" hidden></p>
+      {{if $d.PayPalFields}}<p class="center" data-pay-alt hidden><a class="btn btn-block" href="/paypal/{{$d.Token}}?card=1">{{template "icon" "card"}}{{.T "public.paypal_card_page"}}</a></p>{{end}}
       <button class="btn btn-primary btn-lg btn-block" type="button" data-pay-submit>{{template "icon" "lock"}}{{.T "public.pay_amount" (.Money $inv.Due $inv.Currency)}}</button>
       {{if $d.SavesCard}}<p class="hint center">{{.T "public.card_saved_note" $d.Seller.Name}}</p>{{end}}
     </section>

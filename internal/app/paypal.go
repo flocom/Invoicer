@@ -22,6 +22,19 @@ import (
 // matches the invoice (paid or voided meanwhile): it is not captured.
 var ErrPayPalChanged = errors.New("the invoice changed since this PayPal payment was started")
 
+// ErrPayPalDeclined is returned when the card's bank (or PayPal's checks)
+// refused the capture: nothing was taken. The wrapped text says why.
+var ErrPayPalDeclined = errors.New("paypal: payment declined")
+
+// ErrPayPalNotApproved is returned for an order the client has not approved
+// (yet): there is nothing to capture.
+var ErrPayPalNotApproved = errors.New("paypal: order not approved")
+
+// quietPayPal tells the outcomes that are not faults of Invoicer or PayPal.
+func quietPayPal(err error) bool {
+	return errors.Is(err, ErrPayPalChanged) || errors.Is(err, ErrPayPalDeclined) || errors.Is(err, ErrPayPalNotApproved)
+}
+
 // PayPalCredentials returns the company's PayPal app credentials.
 func (a *App) PayPalCredentials(co *store.Company) paypal.Credentials {
 	secret, _ := a.Box.Open(co.PayPalSecret, aad(co, "paypal"))
@@ -138,7 +151,7 @@ func (a *App) HandlePayPalEvent(ctx context.Context, co *store.Company, ev *payp
 		return nil // not one of ours
 	}
 	_, err := a.ApplyPayPalOrder(ctx, co, id)
-	if errors.Is(err, ErrPayPalChanged) || errors.Is(err, store.ErrNotFound) {
+	if quietPayPal(err) || errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	return err
@@ -191,6 +204,18 @@ func (a *App) payPalOrder(ctx context.Context, co *store.Company, inv *store.Inv
 	return o, nil
 }
 
+// PayPalCardCapture captures an order paid with the card fields of the
+// payment page. An order the card fields did not get approved (3-D Secure
+// abandoned or failed…) is written in the payments log, so the owner sees
+// why the client could not pay.
+func (a *App) PayPalCardCapture(ctx context.Context, co *store.Company, inv *store.Invoice, orderID string) (bool, error) {
+	paid, err := a.ApplyPayPalOrder(ctx, co, orderID)
+	if errors.Is(err, ErrPayPalNotApproved) {
+		a.logStripe(co, inv, store.StripeLog{Event: "paypal.declined", Level: "error", Ref: orderID, Amount: inv.Due(), Detail: err.Error()})
+	}
+	return paid, err
+}
+
 // ApplyPayPalOrder captures an order the client approved and records the
 // payment. It is safe to call several times (return page, follow-up job).
 // It reports whether the order is paid.
@@ -223,6 +248,10 @@ func (a *App) ApplyPayPalOrder(ctx context.Context, co *store.Company, orderID s
 			return false, ErrPayPalChanged
 		}
 		if o, err = paypal.CaptureOrder(ctx, creds, orderID); err != nil {
+			if paypal.HasIssue(err, "INSTRUMENT_DECLINED") || paypal.HasIssue(err, "PAYER_ACTION_REQUIRED") {
+				a.logStripe(co, inv, store.StripeLog{Event: "paypal.declined", Level: "error", Ref: orderID, Amount: known.Amount, Detail: err.Error()})
+				return false, fmt.Errorf("%w: %v", ErrPayPalDeclined, err)
+			}
 			a.logStripe(co, inv, store.StripeLog{Event: "paypal.failed", Level: "error", Ref: orderID, Amount: known.Amount, Detail: err.Error()})
 			return false, err
 		}
@@ -230,13 +259,20 @@ func (a *App) ApplyPayPalOrder(ctx context.Context, co *store.Company, orderID s
 	case "VOIDED":
 		a.Store.SetPayPalOrderStatus(orderID, "failed")
 		return false, nil
-	default: // not approved yet
-		return false, nil
+	default: // CREATED, PAYER_ACTION_REQUIRED (3-D Secure not done)…
+		return false, fmt.Errorf("%w (status %s)", ErrPayPalNotApproved, o.Status)
 	}
 	cp := o.Captured()
 	if cp == nil {
-		if o.Pending() {
-			a.logStripe(co, inv, store.StripeLog{Event: "paypal.pending", Ref: orderID, Amount: known.Amount})
+		if p := o.PendingCapture(); p != nil {
+			a.logStripe(co, inv, store.StripeLog{Event: "paypal.pending", Level: "warn", Ref: orderID, Amount: known.Amount, Detail: p.Explain()})
+			return false, nil
+		}
+		if d := o.Declined(); d != nil {
+			// the order cannot be captured again: the client starts a new one
+			a.Store.SetPayPalOrderStatus(orderID, "failed")
+			a.logStripe(co, inv, store.StripeLog{Event: "paypal.declined", Level: "error", Ref: orderID, Amount: known.Amount, Detail: d.Explain()})
+			return false, fmt.Errorf("%w: %s", ErrPayPalDeclined, d.Explain())
 		}
 		return false, nil
 	}
@@ -320,13 +356,19 @@ func (a *App) ReconcilePayPal(ctx context.Context) {
 		if err != nil || !co.HasPayPal() {
 			continue
 		}
-		if _, err := a.ApplyPayPalOrder(ctx, co, o.ID); err != nil && !errors.Is(err, ErrPayPalChanged) {
+		if _, err := a.ApplyPayPalOrder(ctx, co, o.ID); err != nil && !quietPayPal(err) {
 			slog.Warn("paypal follow-up", "order", o.ID, "err", err)
 		}
 	}
 }
 
 var postalPlace = regexp.MustCompile(`^(?:[A-Za-z]{1,2}-)?(\d{4,6})\s+(.+)$`)
+
+var usPlace = regexp.MustCompile(`^(?:(.+?),?\s+)?([A-Z]{2,3})\s+(\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d|\d{4})$`)
+
+// PayPalBilling is the billing address known for the invoice's client, sent
+// with the card typed in PayPal's card fields (address checks of the bank).
+func PayPalBilling(inv *store.Invoice) paypal.Payer { return payPalPayer(inv.Buyer()) }
 
 // payPalPayer turns the client written on the invoice into what PayPal
 // pre-fills: e-mail, the contact's name, and the address when its last line
@@ -355,7 +397,13 @@ func payPalPayer(b store.Party) paypal.Payer {
 	lines = lines[:len(lines)-1]
 	place := lines[len(lines)-1]
 	lines = lines[:len(lines)-1]
-	if m := postalPlace.FindStringSubmatch(place); m != nil {
+	if m := usPlace.FindStringSubmatch(place); m != nil && (cc == "US" || cc == "CA" || cc == "AU") {
+		// "Austin, TX 78701", or "TX 78701" after a line with the city
+		p.City, p.State, p.PostalCode = m[1], m[2], m[3]
+		if p.City == "" && len(lines) > 1 {
+			p.City, lines = lines[len(lines)-1], lines[:len(lines)-1]
+		}
+	} else if m := postalPlace.FindStringSubmatch(place); m != nil {
 		p.PostalCode, p.City = m[1], m[2]
 	} else {
 		p.City = place

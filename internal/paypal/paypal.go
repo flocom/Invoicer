@@ -46,12 +46,16 @@ type Error struct {
 	Name    string // e.g. UNPROCESSABLE_ENTITY, INVALID_CLIENT
 	Issue   string // e.g. ORDER_ALREADY_CAPTURED, INSTRUMENT_DECLINED
 	Message string
+	DebugID string // PayPal's reference of the call, asked for by its support
 }
 
 func (e *Error) Error() string {
 	msg := e.Message
 	if e.Issue != "" {
 		msg += " (" + e.Issue + ")"
+	}
+	if e.DebugID != "" {
+		return fmt.Sprintf("paypal: %s (HTTP %d, debug_id %s)", msg, e.Status, e.DebugID)
 	}
 	return fmt.Sprintf("paypal: %s (HTTP %d)", msg, e.Status)
 }
@@ -133,13 +137,15 @@ func do(req *http.Request, out any) error {
 			Message          string `json:"message"`
 			Error            string `json:"error"`
 			ErrorDescription string `json:"error_description"`
+			DebugID          string `json:"debug_id"`
 			Details          []struct {
 				Issue       string `json:"issue"`
 				Description string `json:"description"`
 			} `json:"details"`
 		}
 		json.Unmarshal(raw, &e)
-		pe := &Error{Status: resp.StatusCode, Name: firstNonEmpty(e.Name, e.Error), Message: firstNonEmpty(e.Message, e.ErrorDescription, resp.Status)}
+		pe := &Error{Status: resp.StatusCode, Name: firstNonEmpty(e.Name, e.Error), Message: firstNonEmpty(e.Message, e.ErrorDescription, resp.Status),
+			DebugID: firstNonEmpty(e.DebugID, resp.Header.Get("Paypal-Debug-Id"))}
 		if len(e.Details) > 0 {
 			pe.Issue = e.Details[0].Issue
 			if e.Details[0].Description != "" {
@@ -209,6 +215,55 @@ type Capture struct {
 		CurrencyCode string `json:"currency_code"`
 		Value        string `json:"value"`
 	} `json:"amount"`
+	StatusDetails struct {
+		Reason string `json:"reason"` // e.g. PENDING_REVIEW
+	} `json:"status_details"`
+	ProcessorResponse struct {
+		AVSCode      string `json:"avs_code"`
+		CVVCode      string `json:"cvv_code"`
+		ResponseCode string `json:"response_code"`
+	} `json:"processor_response"`
+}
+
+// Explain says, for the payments log, why a card capture was not completed:
+// the status, PayPal's reason and the card network's response.
+func (c *Capture) Explain() string {
+	parts := []string{"capture " + c.Status}
+	if c.StatusDetails.Reason != "" {
+		parts = append(parts, c.StatusDetails.Reason)
+	}
+	if r := c.ProcessorResponse.ResponseCode; r != "" {
+		if name := responseCodes[r]; name != "" {
+			r += " " + name
+		}
+		parts = append(parts, "bank response "+r)
+	}
+	if v := c.ProcessorResponse.AVSCode; v != "" {
+		parts = append(parts, "AVS "+v)
+	}
+	if v := c.ProcessorResponse.CVVCode; v != "" {
+		parts = append(parts, "CVV "+v)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// responseCodes names the most frequent card network responses
+// (processor_response.response_code).
+var responseCodes = map[string]string{
+	"0000": "APPROVED", "00N7": "CVV2_FAILURE_POSSIBLE_RETRY_WITH_CVV", "0100": "REFERRAL", "0390": "ACCOUNT_NOT_FOUND",
+	"0500": "DO_NOT_HONOR", "0580": "UNAUTHORIZED_TRANSACTION", "0880": "CRYPTOGRAPHIC_FAILURE", "0960": "SYSTEM_MALFUNCTION",
+	"10BR": "ISSUER_REJECTED", "1300": "INVALID_DATA_FORMAT", "1310": "INVALID_AMOUNT", "1330": "INVALID_ACCOUNT",
+	"1350": "INVALID_MERCHANT", "1380": "INVALID_EXPIRATION", "1382": "INVALID_CARD_VERIFICATION_VALUE",
+	"5100": "GENERIC_DECLINE", "5110": "CVV2_FAILURE", "5120": "INSUFFICIENT_FUNDS", "5140": "CARD_CLOSED",
+	"5160": "UNAUTHORIZED_USER", "5170": "AVS_FAILURE", "5180": "INVALID_OR_RESTRICTED_CARD", "5190": "SOFT_AVS",
+	"5200": "DUPLICATE_TRANSACTION", "5210": "INVALID_TRANSACTION", "5400": "EXPIRED_CARD", "5650": "DECLINED_SCA_REQUIRED",
+	"5700": "TRANSACTION_NOT_PERMITTED", "5710": "TX_ATTEMPTS_EXCEED_LIMIT", "5910": "ISSUER_NOT_AVAILABLE_NOT_RETRIABLE",
+	"5920": "ISSUER_NOT_AVAILABLE_RETRIABLE", "7700": "ERROR_3DS", "7710": "AUTHENTICATION_FAILED", "9100": "DECLINED_PLEASE_RETRY",
+	"9500": "SUSPECTED_FRAUD", "9510": "SECURITY_VIOLATION", "9520": "LOST_OR_STOLEN", "9540": "REFUSED_CARD",
+	"PCNR": "CONTINGENCIES_NOT_RESOLVED", "PCVV": "CVV_FAILURE", "PPAD": "BILLING_ADDRESS", "PPAV": "ARC_AVS",
+	"PPC2": "ARC_CVV", "PPCO": "COUNTRY", "PPCT": "CARD_TYPE_UNSUPPORTED", "PPCU": "CURRENCY_USED_INVALID",
+	"PPD3": "SECURE_ERROR_3DS", "PPDT": "DECLINE_THRESHOLD_BREACH", "PPEX": "EXPIRY_DATE", "PPRN": "REATTEMPT_NOT_PERMITTED",
+	"PPRR": "MERCHANT_NOT_REGISTERED", "PPTF": "INVALID_TRACKING_FIELDS",
 }
 
 // ApproveURL is the PayPal page where the client pays.
@@ -234,15 +289,28 @@ func (o *Order) Captured() *Capture {
 }
 
 // Pending tells a capture waiting for PayPal (e.g. under review).
-func (o *Order) Pending() bool {
+func (o *Order) Pending() bool { return o.capture("PENDING") != nil }
+
+// PendingCapture returns the capture waiting for PayPal, if any.
+func (o *Order) PendingCapture() *Capture { return o.capture("PENDING") }
+
+// Declined returns the capture the card's bank (or PayPal) refused, if any.
+func (o *Order) Declined() *Capture {
+	if c := o.capture("DECLINED"); c != nil {
+		return c
+	}
+	return o.capture("FAILED")
+}
+
+func (o *Order) capture(status string) *Capture {
 	for _, u := range o.PurchaseUnits {
-		for _, c := range u.Payments.Captures {
-			if c.Status == "PENDING" {
-				return true
+		for i := range u.Payments.Captures {
+			if c := &u.Payments.Captures[i]; c.Status == status {
+				return c
 			}
 		}
 	}
-	return false
+	return nil
 }
 
 type OrderParams struct {
@@ -269,6 +337,7 @@ type Payer struct {
 	Street     string // first address line
 	Street2    string
 	City       string
+	State      string // state or province code, where the country has them (US, CA, AU)
 	PostalCode string
 	Country    string // ISO code; the address is only sent with one
 }
@@ -286,7 +355,7 @@ func (p Payer) json() map[string]any {
 	if p.Country != "" && (p.City != "" || p.PostalCode != "") {
 		a := map[string]string{"country_code": p.Country}
 		for k, v := range map[string]string{"address_line_1": truncate(p.Street, 300), "address_line_2": truncate(p.Street2, 300),
-			"admin_area_2": truncate(p.City, 120), "postal_code": truncate(p.PostalCode, 60)} {
+			"admin_area_2": truncate(p.City, 120), "admin_area_1": truncate(p.State, 300), "postal_code": truncate(p.PostalCode, 60)} {
 			if v != "" {
 				a[k] = v
 			}
@@ -339,7 +408,7 @@ func CreateOrder(ctx context.Context, c Credentials, p OrderParams) (*Order, err
 		// the client's details are only a convenience: never let a badly
 		// written address stop the payment
 		if p.Payer.Country != "" {
-			p.Payer.Street, p.Payer.Street2, p.Payer.City, p.Payer.PostalCode, p.Payer.Country = "", "", "", "", ""
+			p.Payer.Street, p.Payer.Street2, p.Payer.City, p.Payer.State, p.Payer.PostalCode, p.Payer.Country = "", "", "", "", "", ""
 		} else {
 			p.Payer = Payer{}
 		}

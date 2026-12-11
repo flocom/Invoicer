@@ -15,9 +15,12 @@
     // the top button now leads to the form at the bottom of the page
     document.querySelectorAll("[data-card-fallback]").forEach(function (b) { b.setAttribute("href", "#pay-card"); });
   }
+  var alt = box.querySelector("[data-pay-alt]");
   function fail(msg) {
     errBox.textContent = msg || "";
     errBox.hidden = !msg;
+    // PayPal's own card page has its own checks: offer it when the fields fail
+    if (alt && msg) alt.hidden = false;
     busy(false);
   }
   function busy(on) {
@@ -75,6 +78,17 @@
     return;
   }
 
+  // billing address of the client written on the invoice: the card's bank
+  // compares it (address verification), which many banks require
+  function billing() {
+    var cc = box.getAttribute("data-bill-country");
+    if (!cc) return undefined;
+    var a = { countryCode: cc };
+    [["addressLine1", "line1"], ["addressLine2", "line2"], ["adminArea2", "city"], ["adminArea1", "state"], ["postalCode", "postal"]]
+      .forEach(function (k) { var v = box.getAttribute("data-bill-" + k[1]); if (v) a[k[0]] = v; });
+    return { billingAddress: a };
+  }
+
   // ---- PayPal card fields (when the account offers them) ----
   var order = box.getAttribute("data-paypal-order");
   if (order && window.paypal && window.paypal.CardFields) {
@@ -100,7 +114,7 @@
     submit.addEventListener("click", function () {
       fail("");
       busy(true);
-      fields.submit().catch(function (e) { fail(e && e.message); });
+      fields.submit(billing()).catch(function (e) { fail(e && e.message); });
     });
   }
 })();
