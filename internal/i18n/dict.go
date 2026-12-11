@@ -70,6 +70,7 @@ var common = [][3]string{
 	{"invoice.paypal_mark_delivered", "Mark delivered now", "Marquer livré maintenant"},
 	{"invoice.paypal_delivered_done", "Marked delivered on PayPal.", "Marqué livré sur PayPal."},
 	{"invoice.paypal_delivered_failed", "PayPal refused:", "PayPal a refusé :"},
+	{"stripelog.paypal.tracked_on_paypal", "Already has a tracking number on PayPal: nothing more to send", "Numéro de suivi déjà saisi sur PayPal : rien de plus à envoyer"},
 	{"stripelog.paypal.delivered", "Marked delivered on PayPal (no tracking, client not notified)", "Marqué livré sur PayPal (sans suivi, client non prévenu)"},
 	{"stripelog.paypal.declined", "PayPal card payment declined (nothing charged)", "Paiement par carte PayPal refusé (rien n'a été débité)"},
 	{"stripelog.paypal.failed", "PayPal payment failed", "Échec du paiement PayPal"},

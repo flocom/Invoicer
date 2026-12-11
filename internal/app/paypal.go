@@ -311,7 +311,14 @@ func (a *App) ApplyPayPalOrder(ctx context.Context, co *store.Company, orderID s
 // number, buyer not notified); retried by the follow-up job if PayPal fails.
 // PayPal's answer is written in the invoice's history (once per new error).
 func (a *App) markPayPalDelivered(ctx context.Context, co *store.Company, inv *store.Invoice, orderID, captureID string) error {
-	if err := paypal.MarkDelivered(ctx, a.PayPalCredentials(co), captureID); err != nil {
+	err := paypal.MarkDelivered(ctx, a.PayPalCredentials(co), captureID)
+	if errors.Is(err, paypal.ErrAlreadyTracked) {
+		a.trackErrors.Delete(orderID)
+		a.Store.SetPayPalTracked(orderID)
+		a.logStripe(co, inv, store.StripeLog{Event: "paypal.tracked_on_paypal", Ref: captureID})
+		return nil
+	}
+	if err != nil {
 		slog.Warn("paypal: not marked delivered", "order", orderID, "err", err)
 		if prev, _ := a.trackErrors.Swap(orderID, err.Error()); prev != err.Error() {
 			a.logStripe(co, inv, store.StripeLog{Event: "paypal.delivered_failed", Level: "warn", Ref: captureID, Detail: err.Error()})
