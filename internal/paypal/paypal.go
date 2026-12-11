@@ -617,6 +617,10 @@ func (e *Event) OrderID() string {
 // tracking number, without notifying the buyer (an invoice for a service or
 // goods already handed over). PayPal then releases the funds without asking
 // the seller for proof of shipment.
+// ErrAlreadyTracked tells a capture that already carries a real tracking
+// number (added on PayPal by the seller): nothing more to send.
+var ErrAlreadyTracked = errors.New("paypal: the payment already has a tracking number")
+
 func MarkDelivered(ctx context.Context, c Credentials, captureID string) error {
 	// exactly PayPal's documented "without tracking number" request: no
 	// carrier, no tracking number
@@ -646,6 +650,11 @@ func MarkDelivered(ctx context.Context, c Credentials, captureID string) error {
 		pe := &Error{Status: 200, Name: e.Name, Message: e.Message}
 		if len(e.Details) > 0 {
 			pe.Issue = e.Details[0].Issue
+		}
+		if pe.Issue == "INVALID_TRACKING_NUMBER" && strings.Contains(strings.ToLower(e.Message), "after a valid tracking number") {
+			// "Empty tracking number added after a valid tracking number":
+			// the seller entered the real one on PayPal, which is better
+			return ErrAlreadyTracked
 		}
 		return pe
 	}

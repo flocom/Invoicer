@@ -29,6 +29,7 @@ type fakePayPal struct {
 	hookN    int
 	trackers []map[string]any          // tracking info added to captures
 	trackErr bool                      // the tracking API fails
+	tracked  bool                      // the seller already added a tracking number on PayPal
 	payers   map[string]map[string]any // id → payer details sent with the order
 	rejected int                       // orders refused for their payer details
 	outcome  map[string]string         // id → capture status forced (DECLINED, PENDING)
@@ -82,6 +83,10 @@ func newFakePayPal(t *testing.T) *fakePayPal {
 		case p == "/v1/shipping/trackers-batch" && r.Method == "POST":
 			if r.Header.Get("PayPal-Request-Id") != "" {
 				t.Error("a tracking retry must not reuse a request id")
+			}
+			if f.tracked {
+				io.WriteString(w, `{"tracker_identifiers":[],"errors":[{"name":"INVALID_REQUEST","message":"Empty tracking number added after a valid tracking number","details":[{"issue":"INVALID_TRACKING_NUMBER"}]}]}`)
+				return
 			}
 			if f.trackErr {
 				// PayPal answers 200 with the error in the batch
@@ -366,6 +371,25 @@ func TestPayPalPayments(t *testing.T) {
 	e.app.ReconcilePayPal(t.Context())
 	if len(pp.trackers) != 2 {
 		t.Fatal("marked delivered twice")
+	}
+
+	// a payment the seller already gave a tracking number on PayPal is left
+	// as it is, once, instead of being retried every 10 minutes
+	inv = newInvoice("40", url.Values{"paypal_payment": {"1"}})
+	anon.get("/i/" + inv.PublicToken)
+	id = start("")
+	pp.approve(id)
+	pp.tracked = true
+	e.app.ReconcilePayPal(t.Context())
+	e.app.ReconcilePayPal(t.Context())
+	pp.tracked = false
+	if n := len(pp.trackers); n != 2 {
+		t.Fatalf("tracking sent %d times", n)
+	}
+	b.get("/c/1/invoices/" + strconv.FormatInt(inv.ID, 10))
+	b.must("Already has a tracking number on PayPal")
+	if strings.Contains(b.last, "PayPal refused to mark it delivered") || strings.Contains(b.last, "Not marked delivered on PayPal") {
+		t.Fatal("a payment tracked on PayPal is shown as failing")
 	}
 
 	// an invoice without PayPal does not offer it
