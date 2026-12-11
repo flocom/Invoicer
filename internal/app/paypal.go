@@ -216,6 +216,26 @@ func (a *App) PayPalCardCapture(ctx context.Context, co *store.Company, inv *sto
 	return paid, err
 }
 
+var (
+	reIssue   = regexp.MustCompile(`"issue"\s*:\s*"([A-Z0-9_]{3,60})"`)
+	reDebugID = regexp.MustCompile(`"debug_id"\s*:\s*"([A-Za-z0-9]{6,40})"`)
+)
+
+// LogPayPalCardError writes in the payments log the refusal PayPal's card
+// fields reported to the client's browser (it never reaches the server
+// otherwise). The text comes from the browser: only PayPal's issue code and
+// debug id are kept from it.
+func (a *App) LogPayPalCardError(co *store.Company, inv *store.Invoice, orderID, msg string) {
+	detail := "refused by PayPal in the card form"
+	if m := reIssue.FindStringSubmatch(msg); m != nil {
+		detail += ": " + m[1]
+	}
+	if m := reDebugID.FindStringSubmatch(msg); m != nil {
+		detail += " (debug_id " + m[1] + ")"
+	}
+	a.logStripe(co, inv, store.StripeLog{Event: "paypal.declined", Level: "error", Ref: orderID, Amount: inv.Due(), Detail: detail})
+}
+
 // ApplyPayPalOrder captures an order the client approved and records the
 // payment. It is safe to call several times (return page, follow-up job).
 // It reports whether the order is paid.

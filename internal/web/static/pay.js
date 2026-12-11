@@ -92,14 +92,22 @@
   // ---- PayPal card fields (when the account offers them) ----
   var order = box.getAttribute("data-paypal-order");
   if (order && window.paypal && window.paypal.CardFields) {
+    var lastOrder = "";
     var fields = window.paypal.CardFields({
-      createOrder: function () { return post(order).then(function (d) { return d.id; }); },
+      createOrder: function () { return post(order).then(function (d) { lastOrder = d.id; return d.id; }); },
       onApprove: function (data) {
         return post(box.getAttribute("data-paypal-capture"), "order=" + encodeURIComponent(data.orderID))
           .then(function (d) { location.href = d.redirect; })
           .catch(function (e) { fail(e.message); });
       },
-      onError: function (e) { fail(e && e.message); },
+      onError: function (e) {
+        // PayPal's raw error (JSON, status codes) means nothing to the client:
+        // show a plain message, and tell the owner's payments log why
+        var raw = (e && e.message) || "";
+        if (lastOrder) post(box.getAttribute("data-paypal-report"),
+          "order=" + encodeURIComponent(lastOrder) + "&error=" + encodeURIComponent(raw.slice(0, 2000))).catch(function () {});
+        fail(box.getAttribute("data-msg-declined") || raw);
+      },
       style: {
         "input": { "font-size": "16px", "font-family": "system-ui, sans-serif", "padding": "12px", "color": "#111827" },
         ".invalid": { "color": "#b91c1c" }

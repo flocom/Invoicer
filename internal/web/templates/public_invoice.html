@@ -75,6 +75,7 @@
     <section class="paybox" id="pay-card" hidden data-paybox data-csrf="{{.CSRF}}" data-lang="{{.Lang}}" data-amount="{{$d.AmountCents}}" data-currency="{{$d.CurrencyLower}}"
       {{if $d.StripeKey}}data-stripe-key="{{$d.StripeKey}}" data-intent="/pay/{{$d.Token}}/intent" data-return="/pay/{{$d.Token}}/done" {{if $d.SavesCard}}data-save="1"{{end}}{{end}}
       {{if $d.PayPalFields}}data-paypal-order="/paypal/{{$d.Token}}/order" data-paypal-capture="/paypal/{{$d.Token}}/capture"
+        data-paypal-report="/paypal/{{$d.Token}}/card-error" data-msg-declined="{{.T "public.paypal_declined"}}"
         {{with $d.Billing}}{{if and .Country .PostalCode}}data-bill-country="{{.Country}}" data-bill-line1="{{.Street}}" data-bill-line2="{{.Street2}}" data-bill-city="{{.City}}" data-bill-state="{{.State}}" data-bill-postal="{{.PostalCode}}"{{end}}{{end}}{{end}}>
       <div class="paybox-head"><h3>{{template "icon" "card"}}{{.T "public.pay_card"}}</h3><span class="paybox-secure">{{template "icon" "lock"}}{{.T "public.card_secure"}}</span></div>
       {{if $d.StripeKey}}<div class="paybox-element" data-stripe-element></div>

@@ -186,6 +186,24 @@ func (s *Server) publicPayPalCapture(c *Ctx) error {
 	return c.json(http.StatusOK, map[string]string{"redirect": "/i/" + inv.PublicToken + "?paid=1"})
 }
 
+// publicPayPalCardError is told by the payment page that PayPal's card
+// fields refused the card before any capture (e.g. PAYER_CANNOT_PAY, from
+// PayPal's own risk checks): the owner then sees why in the payments log.
+func (s *Server) publicPayPalCardError(c *Ctx) error {
+	inv, co, err := s.publicLoad(c)
+	if err != nil {
+		return err
+	}
+	id := c.form("order")
+	if o, err := s.Store.PayPalOrder(id); err != nil || o.InvoiceID != inv.ID {
+		return c.json(http.StatusNotFound, map[string]string{})
+	}
+	if s.limiter.allow("pperr:"+id, 1, 24*time.Hour) && s.limiter.allow("pperr:"+inv.PublicToken, 10, time.Hour) {
+		s.App.LogPayPalCardError(co, inv, id, c.form("error"))
+	}
+	return c.json(http.StatusOK, map[string]string{})
+}
+
 func (s *Server) publicPDF(c *Ctx) error {
 	inv, co, err := s.publicLoad(c)
 	if err != nil {
