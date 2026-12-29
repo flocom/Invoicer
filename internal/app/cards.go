@@ -163,11 +163,14 @@ func (a *App) saveCheckoutCard(ctx context.Context, co *store.Company, inv *stor
 // its client. A declined card returns the attempt and an error wrapping
 // ErrChargeFailed with Stripe's reason.
 func (a *App) ChargeInvoice(ctx context.Context, co *store.Company, inv *store.Invoice, card *store.SavedCard, automatic bool, userID int64) (*store.CardCharge, error) {
-	if !co.HasStripe() {
-		return nil, errors.New("online payment is not available")
-	}
 	if card.CompanyID != co.ID || card.ClientID != inv.ClientID {
 		return nil, errors.New("this card does not belong to the invoice's client")
+	}
+	if card.IsPayPal() {
+		return a.chargePayPal(ctx, co, inv, card, automatic, userID)
+	}
+	if !co.HasStripe() {
+		return nil, errors.New("online payment is not available")
 	}
 	sc, err := a.Store.StripeCustomer(co.ID, inv.ClientID)
 	if err != nil {
@@ -318,8 +321,8 @@ func (a *App) ReconcileCards(ctx context.Context) {
 // default card. It reports whether the client was taken care of (charged, or
 // told by e-mail that the payment failed), so no invoice e-mail is needed.
 func (a *App) autoCharge(ctx context.Context, co *store.Company, r *store.Recurring, inv *store.Invoice) bool {
-	card, err := a.Store.DefaultCard(co.ID, inv.ClientID)
-	if err != nil {
+	card := a.ScheduleCard(co, r)
+	if card == nil {
 		return false // no card yet: the invoice e-mail lets the client pay and save one
 	}
 	ch, err := a.ChargeInvoice(ctx, co, inv, card, true, 0)
@@ -357,16 +360,22 @@ func (a *App) SendChargeFailedEmail(ctx context.Context, co *store.Company, inv 
 	if len(to) == 0 {
 		return ErrNoRecipient
 	}
-	sc, err := a.Store.StripeCustomer(co.ID, cl.ID)
-	if err != nil {
-		return err
-	}
 	lang := i18n.Norm(inv.Lang)
 	c := mailer.Content{Lang: lang, Kind: "charge_failed", CompanyName: co.DisplayName(), Accent: co.AccentColor,
 		ClientName: firstNonEmpty(cl.ContactName, cl.Name), Number: inv.Number, Amount: money.Format(inv.Due(), inv.Currency, lang),
-		DueDate: i18n.Date(lang, inv.DueDate), Card: ch.CardLabel, Link: a.CardURL(sc)}
-	if inv.CardPayable(co) {
-		c.Link2 = a.PayURL(inv)
+		DueDate: i18n.Date(lang, inv.DueDate), Card: ch.CardLabel}
+	if ch.Provider == store.ProviderPayPal {
+		// paying the invoice saves the new payment method
+		c.Via, c.Link = "paypal", a.PublicURL(inv)
+	} else {
+		sc, err := a.Store.StripeCustomer(co.ID, cl.ID)
+		if err != nil {
+			return err
+		}
+		c.Link = a.CardURL(sc)
+		if inv.CardPayable(co) {
+			c.Link2 = a.PayURL(inv)
+		}
 	}
 	subject, html, text := mailer.Render(c)
 	doc, err := a.PDF(co, inv)

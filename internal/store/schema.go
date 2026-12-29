@@ -491,4 +491,10 @@ CREATE TABLE payment_link_lines (
 ALTER TABLE invoices ADD COLUMN payment_link_id INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX invoices_payment_link ON invoices(payment_link_id) WHERE payment_link_id != 0;
 `,
+	// 20 — payment methods saved by PayPal, next to the cards saved by Stripe
+	`
+ALTER TABLE client_cards ADD COLUMN provider TEXT NOT NULL DEFAULT 'stripe';
+ALTER TABLE card_charges ADD COLUMN provider TEXT NOT NULL DEFAULT 'stripe';
+ALTER TABLE paypal_orders ADD COLUMN vault TEXT NOT NULL DEFAULT '';
+`,
 }

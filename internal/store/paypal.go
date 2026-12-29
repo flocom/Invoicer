@@ -9,18 +9,26 @@ type PayPalOrder struct {
 	Currency  string
 	Status    string // created, complete, failed
 	CreatedAt int64
+	Vault     string // saving of the payment method: one of the Vault… values
 }
 
+const (
+	VaultAsked = "asked" // PayPal was asked to save the method; its token is awaited
+	VaultDone  = "done"
+	VaultNone  = "none"  // PayPal did not save it
+	VaultGuest = "guest" // wanted, but a card typed on PayPal's page cannot be saved
+)
+
 func (s *Store) SavePayPalOrder(o PayPalOrder) error {
-	_, err := s.DB.Exec(`INSERT INTO paypal_orders(id, company_id, invoice_id, amount, currency, status, created_at) VALUES(?,?,?,?,?,'created',?)`,
-		o.ID, o.CompanyID, o.InvoiceID, o.Amount, o.Currency, now())
+	_, err := s.DB.Exec(`INSERT INTO paypal_orders(id, company_id, invoice_id, amount, currency, status, created_at, vault) VALUES(?,?,?,?,?,'created',?,?)`,
+		o.ID, o.CompanyID, o.InvoiceID, o.Amount, o.Currency, now(), o.Vault)
 	return err
 }
 
 func (s *Store) PayPalOrder(id string) (*PayPalOrder, error) {
 	var o PayPalOrder
-	err := s.DB.QueryRow(`SELECT id, company_id, invoice_id, amount, currency, status, created_at FROM paypal_orders WHERE id = ?`, id).
-		Scan(&o.ID, &o.CompanyID, &o.InvoiceID, &o.Amount, &o.Currency, &o.Status, &o.CreatedAt)
+	err := s.DB.QueryRow(`SELECT id, company_id, invoice_id, amount, currency, status, created_at, vault FROM paypal_orders WHERE id = ?`, id).
+		Scan(&o.ID, &o.CompanyID, &o.InvoiceID, &o.Amount, &o.Currency, &o.Status, &o.CreatedAt, &o.Vault)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -29,6 +37,30 @@ func (s *Store) PayPalOrder(id string) (*PayPalOrder, error) {
 
 func (s *Store) SetPayPalOrderStatus(id, status string) {
 	s.DB.Exec(`UPDATE paypal_orders SET status = ? WHERE id = ?`, status, id)
+}
+
+func (s *Store) SetPayPalVault(id, vault string) {
+	s.DB.Exec(`UPDATE paypal_orders SET vault = ? WHERE id = ?`, vault, id)
+}
+
+// AwaitedPayPalMethods lists recent paid orders whose payment method PayPal
+// was still saving when they were paid.
+func (s *Store) AwaitedPayPalMethods() ([]PayPalOrder, error) {
+	rows, err := s.DB.Query(`SELECT id, company_id, invoice_id FROM paypal_orders WHERE status = 'complete' AND vault = 'asked' AND created_at > ?`,
+		now()-3*86400)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PayPalOrder
+	for rows.Next() {
+		o := PayPalOrder{Status: "complete", Vault: VaultAsked}
+		if err := rows.Scan(&o.ID, &o.CompanyID, &o.InvoiceID); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 // OpenPayPalOrders lists recent orders that may still be paid (followed up

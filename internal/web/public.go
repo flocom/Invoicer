@@ -66,6 +66,9 @@ func (s *Server) publicInvoice(c *Ctx) error {
 		scripts = append(scripts, "https://www.paypal.com/sdk/js?"+url.Values{"client-id": {co.PayPalClientID}, "components": {"card-fields"},
 			"currency": {strings.ToUpper(inv.Currency)}, "intent": {"capture"}}.Encode())
 	}
+	// what is used to pay with PayPal is kept to charge the next invoices:
+	// say so (Stripe Checkout says it itself, the card form above too)
+	d["PayPalSaves"] = inv.PayPalPayable(co) && app.SavesCard(co, inv)
 	d["AmountCents"], d["CurrencyLower"] = inv.Due(), strings.ToLower(inv.Currency)
 	p := s.page(c, i18n.T(c.Lang, "pdf.invoice")+" "+inv.Number, "", d)
 	p.Bare = true

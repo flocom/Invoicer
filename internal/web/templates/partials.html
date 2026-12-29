@@ -134,7 +134,7 @@
 <div class="row">
   <select id="client_id" name="client_id" required data-client-select data-search-ph="{{$p.T "client.search_ph"}}" data-create="{{$p.T "client.create_named"}}" data-create-empty="{{$p.T "client.new"}}" data-no-match="{{$p.T "client.no_match"}}">
     <option value="">{{$p.T "invoice.choose_client"}}</option>
-    {{range $cl := .Clients}}<option value="{{$cl.ID}}"{{if $cl.ContactName}} data-contact="{{$cl.ContactName}}"{{end}} data-lang="{{$cl.Lang}}" data-currency="{{$cl.Currency}}"{{with $.Cards}}{{with index . $cl.ID}} data-card="{{.}}"{{end}}{{end}} {{if eq $cl.ID $.Sel}}selected{{end}}>{{$cl.Name}}</option>{{end}}
+    {{range $cl := .Clients}}<option value="{{$cl.ID}}"{{if $cl.ContactName}} data-contact="{{$cl.ContactName}}"{{end}} data-lang="{{$cl.Lang}}" data-currency="{{$cl.Currency}}"{{with $.Cards}}{{with index . $cl.ID}} data-card="{{.Label}}" data-card-via="{{.Provider}}"{{end}}{{end}} {{if eq $cl.ID $.Sel}}selected{{end}}>{{$cl.Name}}</option>{{end}}
   </select>
   <a class="btn btn-ghost btn-sm nowrap" href="{{$p.CPath "/clients/new?next=%s" .Next}}" data-client-new>+ {{$p.T "client.new_short"}}</a>
 </div>
@@ -175,17 +175,17 @@
   <legend>{{$p.T "pay.methods"}}</legend>
   {{if $p.Company.HasStripe}}
   <label class="check"><input type="checkbox" name="card_payment" value="1" {{if .Card}}checked{{end}}> {{$p.T "pay.card"}}</label>
-  {{if .Recurring}}<div class="indent"><label class="check"><input type="checkbox" name="auto_charge" value="1" {{if .AutoCharge}}checked{{end}}> {{$p.T "pay.auto_charge"}}</label>
-    <p class="hint">{{$p.T "pay.auto_charge_hint"}}</p></div>{{end}}
   {{else}}
   <input type="hidden" name="card_payment" value="{{if .Card}}1{{end}}">
-  {{if .Recurring}}<input type="hidden" name="auto_charge" value="{{if .AutoCharge}}1{{end}}">{{end}}
   <div><label class="check muted"><input type="checkbox" disabled> {{$p.T "pay.card"}}</label>
     <p class="hint">{{$p.T "pay.card_unavailable"}}{{if $p.User.IsAdmin}} <a href="{{$p.CPath "/settings?tab=payments"}}">{{$p.T "action.configure"}}</a>{{end}}</p></div>
   {{end}}
   {{if $p.Company.HasPayPal}}
   <label class="check"><input type="checkbox" name="paypal_payment" value="1" {{if .PayPal}}checked{{end}}> {{$p.T "pay.paypal"}}</label>
   {{else}}<input type="hidden" name="paypal_payment" value="{{if .PayPal}}1{{end}}">{{end}}
+  {{if .Recurring}}{{if or $p.Company.HasStripe $p.Company.HasPayPal}}<div><label class="check"><input type="checkbox" name="auto_charge" value="1" {{if .AutoCharge}}checked{{end}}> {{$p.T "pay.auto_charge"}}</label>
+    <p class="hint">{{$p.T "pay.auto_charge_hint"}}{{if $p.Company.HasPayPal}} {{$p.T "pay.auto_charge_paypal"}}{{end}}</p></div>
+  {{else}}<input type="hidden" name="auto_charge" value="{{if .AutoCharge}}1{{end}}">{{end}}{{end}}
   <div class="field"><label for="bank_account">{{$p.T "pay.transfer"}}</label>
     {{if .Banks}}{{template "bankselect" (dict "P" $p "Banks" .Banks "Sel" .Sel "ID" "bank_account")}}
     <p class="hint">{{$p.T "bank.choice_hint"}}</p>

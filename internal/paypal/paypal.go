@@ -206,6 +206,11 @@ type Order struct {
 		Href string `json:"href"`
 		Rel  string `json:"rel"`
 	} `json:"links"`
+	PaymentSource PaymentSource `json:"payment_source"`
+
+	// VaultRefused is why PayPal refused to save the payment method (the
+	// order was then created without saving it); nil otherwise.
+	VaultRefused error `json:"-"`
 }
 
 type Capture struct {
@@ -326,6 +331,7 @@ type OrderParams struct {
 	CancelURL   string
 	RequestID   string
 	Payer       Payer // pre-fills PayPal's sign-up and card forms; optional
+	Vault       bool  // save the PayPal account or card used, to charge it later
 }
 
 // Payer is what Invoicer knows of the client, sent so the client does not
@@ -365,8 +371,27 @@ func (p Payer) json() map[string]any {
 	return out
 }
 
-// CreateOrder creates an order the client approves on PayPal's page.
+// CreateOrder creates an order the client approves on PayPal's page (or, with
+// Inline, in the card fields of our own page). Saving the payment method
+// must be turned on in the PayPal account: when PayPal refuses it, the order
+// is created without, so the client can always pay (see VaultRefused).
 func CreateOrder(ctx context.Context, c Credentials, p OrderParams) (*Order, error) {
+	o, err := createOrder(ctx, c, p)
+	var pe *Error
+	if err == nil || !p.Vault || !errors.As(err, &pe) || pe.Status >= 500 || pe.Status == http.StatusTooManyRequests {
+		return o, err
+	}
+	p.Vault = false
+	p.RequestID += "-novault"
+	plain, perr := createOrder(ctx, c, p)
+	if perr != nil {
+		return nil, perr
+	}
+	plain.VaultRefused = err
+	return plain, nil
+}
+
+func createOrder(ctx context.Context, c Credentials, p OrderParams) (*Order, error) {
 	landing := "LOGIN"
 	if p.Card {
 		landing = "GUEST_CHECKOUT"
@@ -380,8 +405,12 @@ func CreateOrder(ctx context.Context, c Credentials, p OrderParams) (*Order, err
 		}},
 	}
 	if p.Inline {
+		attributes := map[string]any{"verification": map[string]string{"method": "SCA_WHEN_REQUIRED"}}
+		if p.Vault {
+			attributes["vault"] = map[string]string{"store_in_vault": "ON_SUCCESS"}
+		}
 		body["payment_source"] = map[string]any{"card": map[string]any{
-			"attributes":         map[string]any{"verification": map[string]string{"method": "SCA_WHEN_REQUIRED"}},
+			"attributes":         attributes,
 			"experience_context": map[string]string{"return_url": p.ReturnURL, "cancel_url": p.CancelURL},
 		}}
 		var o Order
@@ -400,6 +429,12 @@ func CreateOrder(ctx context.Context, c Credentials, p OrderParams) (*Order, err
 		"return_url":          p.ReturnURL,
 		"cancel_url":          p.CancelURL,
 	}
+	if p.Vault {
+		// several tokens per payer: the same PayPal account may pay for two
+		// clients, and each keeps its own
+		source["attributes"] = map[string]any{"vault": map[string]any{
+			"store_in_vault": "ON_SUCCESS", "usage_type": "MERCHANT", "permit_multiple_payment_tokens": true}}
+	}
 	body["payment_source"] = map[string]any{"paypal": source}
 	var o Order
 	err := call(ctx, c, http.MethodPost, "/v2/checkout/orders", body, p.RequestID, &o)
@@ -413,7 +448,7 @@ func CreateOrder(ctx context.Context, c Credentials, p OrderParams) (*Order, err
 			p.Payer = Payer{}
 		}
 		p.RequestID += "-retry"
-		return CreateOrder(ctx, c, p)
+		return createOrder(ctx, c, p)
 	}
 	if err != nil {
 		return nil, err
@@ -502,7 +537,14 @@ func Detect(ctx context.Context, clientID, secret string) (Credentials, error) {
 // ---------- webhooks ----------
 
 // WebhookEvents are the events Invoicer listens to.
-var WebhookEvents = []string{"CHECKOUT.ORDER.APPROVED", "PAYMENT.CAPTURE.COMPLETED"}
+var WebhookEvents = []string{"CHECKOUT.ORDER.APPROVED", "PAYMENT.CAPTURE.COMPLETED", EventTokenCreated, EventTokenDeleted}
+
+// Payment methods saved (it may take a moment after the payment) or removed,
+// e.g. by the client in their PayPal account.
+const (
+	EventTokenCreated = "VAULT.PAYMENT-TOKEN.CREATED"
+	EventTokenDeleted = "VAULT.PAYMENT-TOKEN.DELETED"
+)
 
 type Webhook struct {
 	ID  string `json:"id"`
@@ -512,12 +554,8 @@ type Webhook struct {
 // CreateWebhook registers our endpoint on the app (reusing one already
 // registered for that URL) and returns its id.
 func CreateWebhook(ctx context.Context, c Credentials, endpoint string) (string, error) {
-	var types []map[string]string
-	for _, e := range WebhookEvents {
-		types = append(types, map[string]string{"name": e})
-	}
 	var w Webhook
-	err := call(ctx, c, http.MethodPost, "/v1/notifications/webhooks", map[string]any{"url": endpoint, "event_types": types}, "", &w)
+	err := call(ctx, c, http.MethodPost, "/v1/notifications/webhooks", map[string]any{"url": endpoint, "event_types": eventTypes()}, "", &w)
 	if HasIssue(err, "WEBHOOK_URL_ALREADY_EXISTS") || isName(err, "WEBHOOK_URL_ALREADY_EXISTS") {
 		hooks, lerr := ListWebhooks(ctx, c)
 		if lerr != nil {
@@ -533,6 +571,21 @@ func CreateWebhook(ctx context.Context, c Credentials, endpoint string) (string,
 		return "", err
 	}
 	return w.ID, nil
+}
+
+func eventTypes() []map[string]string {
+	var types []map[string]string
+	for _, e := range WebhookEvents {
+		types = append(types, map[string]string{"name": e})
+	}
+	return types
+}
+
+// UpdateWebhookEvents subscribes an endpoint made by an earlier version to
+// every event of WebhookEvents.
+func UpdateWebhookEvents(ctx context.Context, c Credentials, id string) error {
+	return call(ctx, c, http.MethodPatch, "/v1/notifications/webhooks/"+url.PathEscape(id),
+		[]map[string]any{{"op": "replace", "path": "/event_types", "value": eventTypes()}}, "", nil)
 }
 
 func isName(err error, name string) bool {
@@ -600,13 +653,21 @@ type Event struct {
 				OrderID string `json:"order_id"`
 			} `json:"related_ids"`
 		} `json:"supplementary_data"`
+		// saved payment methods (VAULT.PAYMENT-TOKEN.*): ID is the token
+		Metadata struct {
+			OrderID string `json:"order_id"`
+		} `json:"metadata"`
+		PaymentSource PaymentSource `json:"payment_source"`
 	} `json:"resource"`
 }
 
 // OrderID returns the order an event is about.
 func (e *Event) OrderID() string {
-	if e.EventType == "CHECKOUT.ORDER.APPROVED" {
+	switch e.EventType {
+	case "CHECKOUT.ORDER.APPROVED":
 		return e.Resource.ID
+	case EventTokenCreated, EventTokenDeleted:
+		return e.Resource.Metadata.OrderID
 	}
 	return e.Resource.SupplementaryData.RelatedIDs.OrderID
 }

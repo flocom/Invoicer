@@ -25,8 +25,12 @@ func CardFormKey(co *store.Company) string {
 	return ""
 }
 
-// SavesCard tells whether paying this invoice online keeps the card.
-func SavesCard(co *store.Company, inv *store.Invoice) bool { return inv.AutoCharge || co.SaveCards }
+// SavesCard tells whether paying this invoice online keeps the card (or the
+// PayPal account): always for a recurring invoice, so the next ones can be
+// charged, and for every invoice when the company chose so.
+func SavesCard(co *store.Company, inv *store.Invoice) bool {
+	return inv.RecurringID != 0 || inv.AutoCharge || co.SaveCards
+}
 
 // StripeIntent returns the client secret of a payment for the amount due,
 // confirmed by the card form of the payment page. An unconfirmed payment of
@@ -67,7 +71,7 @@ func (a *App) StripeIntent(ctx context.Context, co *store.Company, inv *store.In
 	}
 	lang := i18n.Norm(inv.Lang)
 	pi, err := stripe.CreatePaymentIntent(ctx, key, stripe.IntentParams{
-		Amount: inv.Due(), Currency: inv.Currency, Customer: customer,
+		Amount: inv.Due(), Currency: inv.Currency, Customer: customer, SaveCard: save,
 		Description:    i18n.T(lang, "pdf.invoice") + " " + inv.Number + " — " + co.DisplayName(),
 		Metadata:       map[string]string{"invoicer_invoice": strconv.FormatInt(inv.ID, 10), "invoicer_company": co.PublicID, "invoice_number": inv.Number},
 		IdempotencyKey: "invoicer-pi-" + security.Token(12),

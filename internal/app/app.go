@@ -45,6 +45,8 @@ type App struct {
 	recurringLocks sync.Map // schedule id → *sync.Mutex
 	cardRepairs    sync.Map // card id → tried to read its details again
 	trackErrors    sync.Map // PayPal order id → last error marking it delivered
+	payPalPending  sync.Map // PayPal payments already logged as waiting
+	payPalEvents   sync.Map // PayPal webhook ids whose events are up to date
 }
 
 func New(cfg config.Config, st *store.Store, box *security.Box, up *updater.Updater) *App {
@@ -558,7 +560,7 @@ func (a *App) Checkout(ctx context.Context, co *store.Company, inv *store.Invoic
 	lk, _ := a.checkoutLocks.LoadOrStore(inv.ID, &sync.Mutex{})
 	lk.(*sync.Mutex).Lock()
 	defer lk.(*sync.Mutex).Unlock()
-	if ss, err := a.Store.ReusableStripeSession(inv.ID, inv.Due(), inv.AutoCharge || co.SaveCards); err == nil {
+	if ss, err := a.Store.ReusableStripeSession(inv.ID, inv.Due(), SavesCard(co, inv)); err == nil {
 		return ss.URL, nil
 	}
 	// sessions created for another amount must not stay payable
@@ -568,7 +570,7 @@ func (a *App) Checkout(ctx context.Context, co *store.Company, inv *store.Invoic
 	email, customer := "", ""
 	if cl != nil {
 		email = cl.Email
-		if inv.AutoCharge || co.SaveCards {
+		if SavesCard(co, inv) {
 			// save the card for the next invoices (of the recurring schedule,
 			// or any, when the company saves every card)
 			if sc, err := a.EnsureCustomer(ctx, co, cl); err == nil {

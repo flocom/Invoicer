@@ -167,6 +167,7 @@ type IntentParams struct {
 	Amount         int64
 	Currency       string
 	Customer       string // when set, the card is saved on it for later off-session payments
+	SaveCard       bool   // what the card form on the page was told: Stripe refuses a payment that differs
 	Email          string // receipt e-mail when there is no customer
 	Description    string
 	Metadata       map[string]string
@@ -181,6 +182,8 @@ func CreatePaymentIntent(ctx context.Context, key string, p IntentParams) (*Paym
 	f.Set("payment_method_types[0]", "card")
 	if p.Customer != "" {
 		f.Set("customer", p.Customer)
+	}
+	if p.Customer != "" || p.SaveCard {
 		f.Set("setup_future_usage", "off_session")
 	}
 	if p.Description != "" {

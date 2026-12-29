@@ -31,6 +31,7 @@ type fakeAPIs struct {
 	intents   map[string]url.Values // payments of the card form: id → creation form
 	intentSt  map[string]string     // id → status (set by tests: what the browser did)
 	canceled  []string
+	noCust    bool // a restricted key without access to customers
 }
 
 func newFakeAPIs(t *testing.T) *fakeAPIs {
@@ -54,6 +55,9 @@ func newFakeAPIs(t *testing.T) *fakeAPIs {
 			json.NewDecoder(r.Body).Decode(&m)
 			f.mails = append(f.mails, m)
 			io.WriteString(w, `{"id":"em_1"}`)
+		case p == "/v1/customers" && f.noCust:
+			w.WriteHeader(403)
+			io.WriteString(w, `{"error":{"message":"The provided key does not have the required permissions"}}`)
 		case p == "/v1/customers":
 			io.WriteString(w, `{"id":"cus_1"}`)
 		case p == "/v1/checkout/sessions" && r.Method == "POST":
@@ -141,7 +145,7 @@ func TestSavedCardsAndCharges(t *testing.T) {
 
 	// the owner creates the "update my card" link and e-mails it
 	b.get("/c/1/clients/1")
-	b.must("Saved cards")
+	b.must("Saved payment methods")
 	b.post("/c/1/clients/1/card-link", url.Values{"send": {"1"}})
 	b.get("/c/1/clients/1")
 	m := regexp.MustCompile(`/card/([A-Za-z0-9_-]{20,})`).FindStringSubmatch(b.last)

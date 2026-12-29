@@ -33,10 +33,33 @@ type fakePayPal struct {
 	payers   map[string]map[string]any // id → payer details sent with the order
 	rejected int                       // orders refused for their payer details
 	outcome  map[string]string         // id → capture status forced (DECLINED, PENDING)
+
+	vaultOff   bool                      // saving payment methods is not enabled on the account
+	vaultLate  bool                      // PayPal saves the method a moment after the payment
+	source     map[string]map[string]any // id → payment_source once paid
+	charges    []map[string]any          // orders charged on a saved method
+	chargeFail string                    // issue refusing the next charges
+	chargeDrop int                       // charges taken whose answer is lost
+	byRequest  map[string]string         // request id → order, for charges
+	deleted    []string                  // tokens deleted
+	patched    int                       // webhooks whose events were updated
+}
+
+// saved is the payment_source of a paid order whose method was saved.
+func savedSource(id string, card bool, late bool) map[string]any {
+	vault := map[string]any{"status": "VAULTED", "id": "tok-" + id}
+	if late {
+		vault = map[string]any{"status": "APPROVED"}
+	}
+	if card {
+		return map[string]any{"card": map[string]any{"brand": "VISA", "last_digits": "1111", "expiry": "2031-02", "attributes": map[string]any{"vault": vault}}}
+	}
+	return map[string]any{"paypal": map[string]any{"email_address": "pat@mine.test", "attributes": map[string]any{"vault": vault}}}
 }
 
 func newFakePayPal(t *testing.T) *fakePayPal {
-	f := &fakePayPal{orders: map[string]map[string]any{}, payers: map[string]map[string]any{}, landing: map[string]string{}, status: map[string]string{}, hooks: map[string]string{}, outcome: map[string]string{}}
+	f := &fakePayPal{orders: map[string]map[string]any{}, payers: map[string]map[string]any{}, landing: map[string]string{}, status: map[string]string{}, hooks: map[string]string{}, outcome: map[string]string{},
+		source: map[string]map[string]any{}, byRequest: map[string]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -75,8 +98,12 @@ func newFakePayPal(t *testing.T) *fakePayPal {
 				}
 				unit["payments"] = map[string]any{"captures": []map[string]any{c}}
 			}
-			b, _ := json.Marshal(map[string]any{"id": id, "status": f.status[id], "purchase_units": []any{unit},
-				"links": []map[string]string{{"rel": "payer-action", "href": "https://www.paypal.test/checkoutnow?token=" + id}}})
+			out := map[string]any{"id": id, "status": f.status[id], "purchase_units": []any{unit},
+				"links": []map[string]string{{"rel": "payer-action", "href": "https://www.paypal.test/checkoutnow?token=" + id}}}
+			if f.status[id] == "COMPLETED" && f.source[id] != nil {
+				out["payment_source"] = f.source[id]
+			}
+			b, _ := json.Marshal(out)
 			return string(b)
 		}
 		switch {
@@ -121,6 +148,12 @@ func newFakePayPal(t *testing.T) *fakePayPal {
 				parts = append(parts, fmt.Sprintf(`{"id":%q,"url":%q}`, id, u))
 			}
 			fmt.Fprintf(w, `{"webhooks":[%s]}`, strings.Join(parts, ","))
+		case strings.HasPrefix(p, "/v1/notifications/webhooks/") && r.Method == "PATCH":
+			f.patched++
+			io.WriteString(w, `{}`)
+		case strings.HasPrefix(p, "/v3/vault/payment-tokens/") && r.Method == "DELETE":
+			f.deleted = append(f.deleted, strings.TrimPrefix(p, "/v3/vault/payment-tokens/"))
+			w.WriteHeader(204)
 		case strings.HasPrefix(p, "/v1/notifications/webhooks/") && r.Method == "DELETE":
 			id := strings.TrimPrefix(p, "/v1/notifications/webhooks/")
 			if _, ok := f.hooks[id]; !ok {
@@ -149,13 +182,10 @@ func newFakePayPal(t *testing.T) *fakePayPal {
 						Email   string            `json:"email_address"`
 						Name    map[string]string `json:"name"`
 						Address map[string]string `json:"address"`
+						vaultReq
 					} `json:"paypal"`
 					Card *struct {
-						Attributes struct {
-							Verification struct {
-								Method string `json:"method"`
-							} `json:"verification"`
-						} `json:"attributes"`
+						vaultReq
 					} `json:"card"`
 				} `json:"payment_source"`
 			}
@@ -166,8 +196,43 @@ func newFakePayPal(t *testing.T) *fakePayPal {
 				io.WriteString(w, `{"name":"UNPROCESSABLE_ENTITY","details":[{"issue":"POSTAL_CODE_REQUIRED"}],"message":"invalid"}`)
 				return
 			}
+			req, card := body.PaymentSource.PayPal.vaultReq, body.PaymentSource.Card != nil
+			if card {
+				req = body.PaymentSource.Card.vaultReq
+			}
+			if req.VaultID != "" { // charge of a saved method, without the client
+				rid := r.Header.Get("PayPal-Request-Id")
+				id := f.byRequest[rid]
+				if f.chargeFail != "" {
+					w.WriteHeader(422)
+					fmt.Fprintf(w, `{"name":"UNPROCESSABLE_ENTITY","details":[{"issue":%q,"description":"Refused."}]}`, f.chargeFail)
+					return
+				}
+				if id == "" {
+					f.n++
+					id = fmt.Sprintf("ORDER%d", f.n)
+					f.byRequest[rid], f.orders[id], f.status[id] = id, body.PurchaseUnits[0], "COMPLETED"
+					f.charges = append(f.charges, map[string]any{"token": req.VaultID, "card": card, "credential": req.Credential})
+				}
+				if f.chargeDrop > 0 {
+					f.chargeDrop--
+					w.WriteHeader(502)
+					return
+				}
+				w.WriteHeader(201)
+				io.WriteString(w, order(id))
+				return
+			}
+			if req.Attributes.Vault.Store != "" && f.vaultOff {
+				w.WriteHeader(403)
+				io.WriteString(w, `{"name":"NOT_AUTHORIZED","details":[{"issue":"PERMISSION_DENIED","description":"You do not have permission to vault."}]}`)
+				return
+			}
 			f.n++
 			id := fmt.Sprintf("ORDER%d", f.n)
+			if req.Attributes.Vault.Store == "ON_SUCCESS" {
+				f.source[id] = savedSource(id, card, f.vaultLate)
+			}
 			if pp := body.PaymentSource.PayPal; pp.Email != "" || pp.Name != nil || pp.Address != nil {
 				f.payers[id] = map[string]any{"email": pp.Email, "name": pp.Name, "address": pp.Address}
 			}
@@ -205,6 +270,20 @@ func newFakePayPal(t *testing.T) *fakePayPal {
 	paypal.LiveBase, paypal.SandboxBase = srv.URL, srv.URL+"/sandbox"
 	t.Cleanup(func() { paypal.LiveBase, paypal.SandboxBase = oldL, oldS })
 	return f
+}
+
+// vaultReq is what an order says about saving, or using, a payment method.
+type vaultReq struct {
+	VaultID    string            `json:"vault_id"`
+	Credential map[string]string `json:"stored_credential"`
+	Attributes struct {
+		Verification struct {
+			Method string `json:"method"`
+		} `json:"verification"`
+		Vault struct {
+			Store string `json:"store_in_vault"`
+		} `json:"vault"`
+	} `json:"attributes"`
 }
 
 func (f *fakePayPal) approve(id string) {
