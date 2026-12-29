@@ -496,9 +496,12 @@
     function cardLabel() {
       var sel = form.querySelector("select[data-client-select]");
       var opt = sel && sel.options[sel.selectedIndex];
-      var card = form.querySelector("input[name=card_payment][type=checkbox]");
       var auto = form.querySelector("input[name=auto_charge][type=checkbox]");
-      if (!opt || !card || !auto || !card.checked || !auto.checked) return "";
+      if (!opt || !auto || !auto.checked) return "";
+      // the saved method is only charged if the invoice offers that way to pay
+      var way = opt.getAttribute("data-card-via") === "paypal" ? "paypal_payment" : "card_payment";
+      var offered = form.querySelector("input[name=" + way + "][type=checkbox]");
+      if (!offered || !offered.checked) return "";
       return opt.getAttribute("data-card") || "";
     }
     form.addEventListener("submit", function (e) {

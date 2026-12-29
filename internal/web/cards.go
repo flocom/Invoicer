@@ -18,11 +18,11 @@ import (
 
 // clientCards gathers the saved cards section of a client page.
 func (s *Server) clientCards(c *Ctx, cl *store.Client) map[string]any {
-	d := map[string]any{"HasStripe": c.Company.HasStripe()}
-	if !c.Company.HasStripe() {
+	d := map[string]any{"HasStripe": c.Company.HasStripe(), "CanCharge": c.Company.HasStripe() || c.Company.HasPayPal()}
+	if d["CanCharge"] == false {
 		return d
 	}
-	d["Cards"], _ = s.Store.Cards(c.Company.ID, cl.ID)
+	d["Cards"] = s.App.ChargeableCards(c.Company, cl.ID)
 	if sc, err := s.Store.StripeCustomer(c.Company.ID, cl.ID); err == nil {
 		d["CardLink"] = s.App.CardURL(sc)
 	}
@@ -105,7 +105,7 @@ func (s *Server) clientCardDefault(c *Ctx) error {
 	return c.redirect(c.cpath("/clients/%d", cl.ID))
 }
 
-// clientCardDelete forgets a card here and detaches it on Stripe.
+// clientCardDelete forgets a card here and on Stripe or PayPal.
 func (s *Server) clientCardDelete(c *Ctx) error {
 	cl, err := s.Store.Client(c.Company.ID, c.id("id"))
 	if err != nil {
@@ -115,14 +115,9 @@ func (s *Server) clientCardDelete(c *Ctx) error {
 	if err != nil {
 		return err
 	}
-	if c.Company.HasStripe() {
-		ctx, cancel := context.WithTimeout(c.R.Context(), 20*time.Second)
-		defer cancel()
-		if err := stripe.DetachCard(ctx, s.App.StripeKey(c.Company), card.PaymentMethod); err != nil {
-			slog.Warn("stripe detach card", "card", card.ID, "err", err)
-		}
-	}
-	if err := s.Store.DeleteCard(c.Company.ID, cl.ID, card.ID); err != nil {
+	ctx, cancel := context.WithTimeout(c.R.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.App.ForgetCard(ctx, c.Company, card); err != nil {
 		return err
 	}
 	c.audit("card.deleted", cl.Name+" — "+card.Label())
@@ -209,8 +204,8 @@ func (s *Server) publicCard(c *Ctx) error {
 	}
 	if card != nil {
 		brand := strings.ToUpper(card.Brand)
-		if card.IsLink() {
-			brand = "LINK"
+		if card.IsWallet() {
+			brand = strings.ToUpper(card.Type)
 		} else if brand == "" {
 			brand = "CARD"
 		}

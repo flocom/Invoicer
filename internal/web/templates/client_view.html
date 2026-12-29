@@ -32,7 +32,7 @@
     {{if .Data.Invoices}}{{template "invoice_table" (dict "P" $ "Invoices" .Data.Invoices)}}{{else}}<p class="empty-inline pad">{{.T "client.no_invoices"}}</p>{{end}}
   </div>
 
-  {{with .Data.Pay}}{{if .HasStripe}}
+  {{with .Data.Pay}}{{if .CanCharge}}
   <div class="card stack small" id="cards">
     <h2>{{$.T "card.title"}}</h2>
     {{if .Cards}}
@@ -62,9 +62,9 @@
     </form>
     {{else}}<p class="muted small">{{$.T "card.nothing_to_charge"}}</p>{{end}}
     {{else}}
-    <p class="muted">{{$.T "card.none"}}</p>
+    <p class="muted">{{if .HasStripe}}{{$.T "card.none"}}{{else}}{{$.T "card.none_paypal"}}{{end}}</p>
     {{end}}
-    <div class="stack small">
+    {{if .HasStripe}}<div class="stack small">
       <h3>{{$.T "card.link_title"}}</h3>
       <p class="hint">{{$.T "card.link_hint"}}</p>
       {{if .CardLink}}<div class="row"><input readonly value="{{.CardLink}}" aria-label="{{$.T "card.link_title"}}"><button class="btn btn-sm" type="button" data-copy="{{.CardLink}}" aria-label="{{$.T "action.copy"}}">{{template "icon" "copy"}}</button></div>{{end}}
@@ -73,7 +73,7 @@
         {{if not .CardLink}}<button class="btn btn-sm" type="submit">{{$.T "card.link_create"}}</button>{{end}}
         {{if and $.Data.CanSend $cl.Email}}<button class="btn btn-sm" type="submit" name="send" value="1">{{template "icon" "send"}}{{$.T "card.link_send"}}</button>{{end}}
       </form>
-    </div>
+    </div>{{end}}
   </div>
   {{end}}{{end}}
 

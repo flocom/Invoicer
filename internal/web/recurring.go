@@ -30,8 +30,8 @@ type recurringFormData struct {
 	Invoices []*store.Invoice
 	Preview  []string
 	CanSend  bool
-	Card     *store.SavedCard // default card charged by "generate now", when automatic charging applies
-	Cards    map[int64]string // client id → default card, to offer charging it when saving a schedule due today
+	Card     *store.SavedCard           // default card charged by "generate now", when automatic charging applies
+	Cards    map[int64]*store.SavedCard // client id → default card, to offer charging it when saving a schedule due today
 	Today    string
 	From     *store.Invoice // invoice the new schedule is made from
 }
@@ -39,8 +39,11 @@ type recurringFormData struct {
 // formData completes what every rendering of the schedule form needs.
 func (s *Server) recurringFormExtras(c *Ctx, d *recurringFormData) *recurringFormData {
 	d.Today = s.App.Today()
-	if c.Company.HasStripe() {
-		d.Cards, _ = s.Store.DefaultCardLabels(c.Company.ID)
+	d.Cards, _ = s.Store.DefaultCards(c.Company.ID)
+	for id, card := range d.Cards {
+		if !app.CanCharge(c.Company, card) {
+			delete(d.Cards, id)
+		}
 	}
 	return d
 }
@@ -74,8 +77,8 @@ func (s *Server) recurringForm(c *Ctx) error {
 		}
 		d.R = r
 		d.Invoices, _ = s.Store.RecurringInvoices(co.ID, r.ID)
-		if r.AutoCharge && co.HasStripe() {
-			d.Card, _ = s.Store.DefaultCard(co.ID, r.ClientID)
+		if r.AutoCharge {
+			d.Card = s.App.ScheduleCard(co, r)
 		}
 	} else {
 		today := s.App.Today()
@@ -199,7 +202,10 @@ func (s *Server) recurringSave(c *Ctx) error {
 	r.BankAccountID = s.bankChoice(c)
 	r.CardPayment = c.form("card_payment") == "1"
 	r.PayPalPayment = c.form("paypal_payment") == "1"
-	r.AutoCharge = r.CardPayment && c.form("auto_charge") == "1"
+	// charged on a card saved by Stripe, or a method saved by PayPal: one of
+	// the two must be offered
+	online := (r.CardPayment && (co.HasStripe() || !co.HasPayPal())) || (r.PayPalPayment && co.HasPayPal())
+	r.AutoCharge = online && c.form("auto_charge") == "1"
 	if v := c.form("remaining"); v == "" {
 		r.Remaining = -1
 	} else if n, err := strconv.Atoi(v); err == nil && n >= 0 {

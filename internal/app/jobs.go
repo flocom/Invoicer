@@ -216,7 +216,7 @@ func (a *App) generateRecurring(ctx context.Context, r *store.Recurring, today s
 	a.Store.Audit(0, co.ID, "", "recurring.generate", fmt.Sprintf("%s → %s", r.Name, issued.Number))
 	// charge the saved card (not for a catch-up backlog older than a week);
 	// the receipt or the payment failure e-mail then replaces the invoice e-mail
-	charge := r.AutoCharge && co.HasStripe() && issue >= addDays(today, -7)
+	charge := r.AutoCharge && (co.HasStripe() || co.HasPayPal()) && issue >= addDays(today, -7)
 	if manual != nil {
 		charge = charge && manual.Charge
 	}

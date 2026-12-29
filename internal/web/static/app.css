@@ -657,3 +657,6 @@ ol.steps { margin: .6rem 0 0; padding-left: 1.2rem; display: flex; flex-directio
 .paylink-methods .btn { flex: 1 1 12rem; justify-content: center; }
 .paylink-url input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .paylink-share h2 { display: flex; align-items: center; gap: .4rem; font-size: 1rem; margin: 0; }
+
+/* what paying with PayPal allows, under the payment buttons */
+.public .pay-note { margin: 0 0 20px; }

@@ -54,6 +54,12 @@ func (s *Store) SaveStripeCustomer(sc StripeCustomer) (*StripeCustomer, error) {
 
 // ---------- saved cards ----------
 
+// Who keeps a saved payment method, and charges it.
+const (
+	ProviderStripe = "stripe"
+	ProviderPayPal = "paypal"
+)
+
 type SavedCard struct {
 	ID            int64
 	CompanyID     int64
@@ -65,19 +71,37 @@ type SavedCard struct {
 	ExpYear       int
 	Default       bool
 	CreatedAt     int64
-	Type          string // card, link (Stripe Link: no card details)
-	Email         string // Link account
+	Type          string // card, link (Stripe Link: no card details), paypal (PayPal account)
+	Email         string // Link or PayPal account
+	Provider      string // ProviderStripe, ProviderPayPal
 }
+
+// IsPayPal tells a method saved by PayPal: a PayPal account, or a card.
+func (c *SavedCard) IsPayPal() bool { return c.Provider == ProviderPayPal }
+
+// IsWallet tells an account (Stripe Link, PayPal), which shows no card details.
+func (c *SavedCard) IsWallet() bool { return c.IsLink() || c.Type == "paypal" }
 
 // IsLink tells a Stripe Link wallet, which shows no card details.
 func (c *SavedCard) IsLink() bool { return c.Type == "link" }
 
 // Incomplete tells a card saved without its details (to read again from Stripe).
-func (c *SavedCard) Incomplete() bool { return !c.IsLink() && c.Last4 == "" }
+func (c *SavedCard) Incomplete() bool { return !c.IsWallet() && !c.IsPayPal() && c.Last4 == "" }
 
 // Label is a short human description, e.g. "Visa •••• 4242 (04/2028)" or
-// "Link (jane@example.com)".
+// "Link (jane@example.com)". A method saved by PayPal says so.
 func (c *SavedCard) Label() string {
+	if c.Type == "paypal" {
+		if c.Email != "" {
+			return "PayPal (" + c.Email + ")"
+		}
+		return "PayPal"
+	}
+	if c.IsPayPal() {
+		card := *c
+		card.Provider = ProviderStripe
+		return card.Label() + " · PayPal"
+	}
 	if c.IsLink() {
 		if c.Email != "" {
 			return "Link (" + c.Email + ")"
@@ -107,18 +131,18 @@ func (c *SavedCard) Expired(today string) bool {
 	return fmt.Sprintf("%04d-%02d", c.ExpYear, c.ExpMonth) < today[:min(7, len(today))]
 }
 
-const cardCols = `id, company_id, client_id, payment_method, brand, last4, exp_month, exp_year, is_default, created_at, method_type, email`
+const cardCols = `id, company_id, client_id, payment_method, brand, last4, exp_month, exp_year, is_default, created_at, method_type, email, provider`
 
 func scanCard(row interface{ Scan(...any) error }) (*SavedCard, error) {
 	c := &SavedCard{}
 	if err := row.Scan(&c.ID, &c.CompanyID, &c.ClientID, &c.PaymentMethod, &c.Brand, &c.Last4, &c.ExpMonth, &c.ExpYear, &c.Default,
-		&c.CreatedAt, &c.Type, &c.Email); err != nil {
+		&c.CreatedAt, &c.Type, &c.Email, &c.Provider); err != nil {
 		return nil, notFound(err)
 	}
 	return c, nil
 }
 
-// SaveCard records a card saved on Stripe and makes it the client's default
+// SaveCard records a card saved on Stripe or PayPal and makes it the client's default
 // (the most recently given card is the one charged automatically).
 func (s *Store) SaveCard(c *SavedCard) error {
 	return withTx(context.Background(), s.DB, func(tx *sql.Tx) error {
@@ -128,11 +152,14 @@ func (s *Store) SaveCard(c *SavedCard) error {
 		if c.Type == "" {
 			c.Type = "card"
 		}
+		if c.Provider == "" {
+			c.Provider = ProviderStripe
+		}
 		_, err := tx.Exec(`INSERT INTO client_cards(company_id, client_id, payment_method, brand, last4, exp_month, exp_year, is_default, created_at,
-			method_type, email) VALUES(?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(company_id, payment_method) DO UPDATE SET client_id = excluded.client_id,
+			method_type, email, provider) VALUES(?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(company_id, payment_method) DO UPDATE SET client_id = excluded.client_id,
 			brand = excluded.brand, last4 = excluded.last4, exp_month = excluded.exp_month, exp_year = excluded.exp_year, is_default = 1,
-			method_type = excluded.method_type, email = excluded.email`,
-			c.CompanyID, c.ClientID, c.PaymentMethod, c.Brand, c.Last4, c.ExpMonth, c.ExpYear, now(), c.Type, c.Email)
+			method_type = excluded.method_type, email = excluded.email, provider = excluded.provider`,
+			c.CompanyID, c.ClientID, c.PaymentMethod, c.Brand, c.Last4, c.ExpMonth, c.ExpYear, now(), c.Type, c.Email, c.Provider)
 		return err
 	})
 }
@@ -146,7 +173,7 @@ func (s *Store) UpdateCardDetails(c *SavedCard) error {
 
 // IncompleteCards lists saved cards whose details are missing.
 func (s *Store) IncompleteCards(limit int) ([]*SavedCard, error) {
-	rows, err := s.DB.Query(`SELECT `+cardCols+` FROM client_cards WHERE method_type = 'card' AND last4 = '' ORDER BY id LIMIT ?`, limit)
+	rows, err := s.DB.Query(`SELECT `+cardCols+` FROM client_cards WHERE provider = 'stripe' AND method_type = 'card' AND last4 = '' ORDER BY id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -189,21 +216,26 @@ func (s *Store) DefaultCard(companyID, clientID int64) (*SavedCard, error) {
 		companyID, clientID))
 }
 
-// DefaultCardLabels maps each client of the company with a default card to
-// that card's label.
-func (s *Store) DefaultCardLabels(companyID int64) (map[int64]string, error) {
+// CardByToken finds a saved method by its Stripe or PayPal identifier.
+func (s *Store) CardByToken(companyID int64, provider, token string) (*SavedCard, error) {
+	return scanCard(s.DB.QueryRow(`SELECT `+cardCols+` FROM client_cards WHERE company_id = ? AND provider = ? AND payment_method = ?`,
+		companyID, provider, token))
+}
+
+// DefaultCards maps each client of the company with a default card to it.
+func (s *Store) DefaultCards(companyID int64) (map[int64]*SavedCard, error) {
 	rows, err := s.DB.Query(`SELECT `+cardCols+` FROM client_cards WHERE company_id = ? AND is_default = 1`, companyID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[int64]string{}
+	out := map[int64]*SavedCard{}
 	for rows.Next() {
 		c, err := scanCard(rows)
 		if err != nil {
 			return nil, err
 		}
-		out[c.ClientID] = c.Label()
+		out[c.ClientID] = c
 	}
 	return out, rows.Err()
 }
@@ -283,29 +315,33 @@ type CardCharge struct {
 	InvoiceID     int64
 	CardID        int64
 	CardLabel     string
-	PaymentIntent string
+	PaymentIntent string // or the PayPal order
 	Amount        int64
 	Status        string // pending, succeeded, processing, failed
 	Error         string
 	Automatic     bool
 	CreatedBy     int64
 	CreatedAt     int64
+	Provider      string
 }
 
-const chargeCols = `id, company_id, invoice_id, card_id, card_label, payment_intent, amount, status, error, automatic, created_by, created_at`
+const chargeCols = `id, company_id, invoice_id, card_id, card_label, payment_intent, amount, status, error, automatic, created_by, created_at, provider`
 
 func scanCharge(row interface{ Scan(...any) error }) (*CardCharge, error) {
 	c := &CardCharge{}
 	if err := row.Scan(&c.ID, &c.CompanyID, &c.InvoiceID, &c.CardID, &c.CardLabel, &c.PaymentIntent, &c.Amount, &c.Status, &c.Error,
-		&c.Automatic, &c.CreatedBy, &c.CreatedAt); err != nil {
+		&c.Automatic, &c.CreatedBy, &c.CreatedAt, &c.Provider); err != nil {
 		return nil, notFound(err)
 	}
 	return c, nil
 }
 
 func (s *Store) CreateCharge(c *CardCharge) error {
-	res, err := s.DB.Exec(`INSERT INTO card_charges(company_id, invoice_id, card_id, card_label, amount, status, automatic, created_by, created_at)
-		VALUES(?,?,?,?,?,'pending',?,?,?)`, c.CompanyID, c.InvoiceID, c.CardID, c.CardLabel, c.Amount, b2i(c.Automatic), c.CreatedBy, now())
+	if c.Provider == "" {
+		c.Provider = ProviderStripe
+	}
+	res, err := s.DB.Exec(`INSERT INTO card_charges(company_id, invoice_id, card_id, card_label, amount, status, automatic, created_by, created_at, provider)
+		VALUES(?,?,?,?,?,'pending',?,?,?,?)`, c.CompanyID, c.InvoiceID, c.CardID, c.CardLabel, c.Amount, b2i(c.Automatic), c.CreatedBy, now(), c.Provider)
 	if err != nil {
 		return err
 	}
@@ -326,8 +362,20 @@ func (s *Store) InvoiceCharges(invoiceID int64) ([]*CardCharge, error) {
 
 // ProcessingCharges lists recent charges whose outcome Stripe has not given yet.
 func (s *Store) ProcessingCharges() ([]*CardCharge, error) {
-	return s.charges(`SELECT `+chargeCols+` FROM card_charges WHERE status = 'processing' AND payment_intent != '' AND created_at > ?`,
+	return s.charges(`SELECT `+chargeCols+` FROM card_charges WHERE provider = 'stripe' AND status = 'processing'
+		AND payment_intent != '' AND created_at > ?`, now()-14*86400)
+}
+
+// ProcessingPayPalCharges lists recent PayPal charges without outcome yet:
+// held by PayPal, or (no order id) never answered.
+func (s *Store) ProcessingPayPalCharges() ([]*CardCharge, error) {
+	return s.charges(`SELECT `+chargeCols+` FROM card_charges WHERE provider = 'paypal' AND status = 'processing' AND created_at > ?`,
 		now()-14*86400)
+}
+
+// Charge reads one charge again.
+func (s *Store) Charge(id int64) (*CardCharge, error) {
+	return scanCharge(s.DB.QueryRow(`SELECT `+chargeCols+` FROM card_charges WHERE id = ?`, id))
 }
 
 func (s *Store) charges(q string, args ...any) ([]*CardCharge, error) {

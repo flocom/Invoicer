@@ -143,6 +143,9 @@ func (a *App) movePayPalWebhook(ctx context.Context, co *store.Company) bool {
 
 // HandlePayPalEvent applies a verified webhook event.
 func (a *App) HandlePayPalEvent(ctx context.Context, co *store.Company, ev *paypal.Event) error {
+	if ev.EventType == paypal.EventTokenCreated || ev.EventType == paypal.EventTokenDeleted {
+		return a.handlePayPalToken(ctx, co, ev)
+	}
 	id := ev.OrderID()
 	if id == "" {
 		return nil
@@ -188,19 +191,33 @@ func (a *App) payPalOrder(ctx context.Context, co *store.Company, inv *store.Inv
 	lk.(*sync.Mutex).Lock()
 	defer lk.(*sync.Mutex).Unlock()
 	lang := i18n.Norm(inv.Lang)
+	card = card && co.PayPalCard
+	// a card typed on PayPal's own page, without account, cannot be saved:
+	// asking for it would only take that way to pay from the client
+	save, guest := SavesCard(co, inv), card && !inline
 	o, err := paypal.CreateOrder(ctx, a.PayPalCredentials(co), paypal.OrderParams{
 		Amount: inv.Due(), Currency: inv.Currency, Description: i18n.T(lang, "pdf.invoice") + " " + inv.Number,
 		CustomID: co.PublicID + ":" + strconv.FormatInt(inv.ID, 10), BrandName: co.DisplayName(), Locale: paypalLocale[lang],
-		Card: card && co.PayPalCard, Inline: inline, ReturnURL: a.BaseURL() + "/paypal/" + inv.PublicToken + "/return", CancelURL: a.PublicURL(inv),
+		Card: card, Inline: inline, Vault: save && !guest, ReturnURL: a.BaseURL() + "/paypal/" + inv.PublicToken + "/return", CancelURL: a.PublicURL(inv),
 		RequestID: "invoicer-" + security.Token(12), Payer: payPalPayer(inv.Buyer()),
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := a.Store.SavePayPalOrder(store.PayPalOrder{ID: o.ID, CompanyID: co.ID, InvoiceID: inv.ID, Amount: inv.Due(), Currency: inv.Currency}); err != nil {
+	vault := ""
+	switch {
+	case save && guest:
+		vault = store.VaultGuest
+	case save && o.VaultRefused == nil:
+		vault = store.VaultAsked
+	}
+	if err := a.Store.SavePayPalOrder(store.PayPalOrder{ID: o.ID, CompanyID: co.ID, InvoiceID: inv.ID, Amount: inv.Due(), Currency: inv.Currency, Vault: vault}); err != nil {
 		return nil, err
 	}
 	a.logStripe(co, inv, store.StripeLog{Event: "paypal.created", Ref: o.ID, Amount: inv.Due()})
+	if o.VaultRefused != nil {
+		a.logStripe(co, inv, store.StripeLog{Event: "paypal.vault_refused", Level: "warn", Ref: o.ID, Detail: o.VaultRefused.Error()})
+	}
 	return o, nil
 }
 
@@ -285,7 +302,9 @@ func (a *App) ApplyPayPalOrder(ctx context.Context, co *store.Company, orderID s
 	cp := o.Captured()
 	if cp == nil {
 		if p := o.PendingCapture(); p != nil {
-			a.logStripe(co, inv, store.StripeLog{Event: "paypal.pending", Level: "warn", Ref: orderID, Amount: known.Amount, Detail: p.Explain()})
+			if _, again := a.payPalPending.LoadOrStore(orderID, true); !again { // read again every 10 minutes
+				a.logStripe(co, inv, store.StripeLog{Event: "paypal.pending", Level: "warn", Ref: orderID, Amount: known.Amount, Detail: p.Explain()})
+			}
 			return false, nil
 		}
 		if d := o.Declined(); d != nil {
@@ -317,6 +336,12 @@ func (a *App) ApplyPayPalOrder(ctx context.Context, co *store.Company, orderID s
 		return true, nil
 	}
 	a.logStripe(co, inv, store.StripeLog{Event: "paypal.received", Level: "ok", Ref: cp.ID, Amount: amount})
+	switch known.Vault {
+	case store.VaultAsked:
+		a.keepPayPalMethod(ctx, co, inv, orderID, o.Saved(), false)
+	case store.VaultGuest:
+		a.logStripe(co, inv, store.StripeLog{Event: "paypal.guest_not_saved", Ref: orderID})
+	}
 	a.Store.Audit(0, co.ID, "", "payment.paypal", fmt.Sprintf("%s %s", inv.Number, money.Format(amount, inv.Currency, "en")))
 	if becamePaid {
 		if inv, err := a.Store.Invoice(co.ID, inv.ID); err == nil {
@@ -364,6 +389,9 @@ func (a *App) MarkPayPalDelivered(ctx context.Context, co *store.Company, inv *s
 // ReconcilePayPal follows up orders whose client did not come back from
 // PayPal after approving them, and paid orders not yet marked delivered.
 func (a *App) ReconcilePayPal(ctx context.Context) {
+	a.syncPayPalEvents(ctx)
+	a.followPayPalCharges(ctx)
+	defer a.followPayPalMethods(ctx)
 	if paid, caps, err := a.Store.UntrackedPayPalCaptures(); err == nil {
 		for _, o := range paid {
 			co, err := a.Store.Company(o.CompanyID)

@@ -25,6 +25,7 @@
         <a class="btn" href="/i/{{$d.Token}}/pdf?dl=1">{{template "icon" "download"}}{{.T "public.download"}}</a>
       </div>
     </div>
+    {{if $d.PayPalSaves}}<p class="hint pay-note">{{.T "public.paypal_saved_note" $d.Seller.Name}}</p>{{end}}
 
     <div class="paper-head">
       <div>
@@ -88,7 +89,7 @@
       <p class="paybox-error" data-pay-error role="alert" hidden></p>
       {{if $d.PayPalFields}}<p class="center" data-pay-alt hidden><a class="btn btn-block" href="/paypal/{{$d.Token}}?card=1">{{template "icon" "card"}}{{.T "public.paypal_card_page"}}</a></p>{{end}}
       <button class="btn btn-primary btn-lg btn-block" type="button" data-pay-submit>{{template "icon" "lock"}}{{.T "public.pay_amount" (.Money $inv.Due $inv.Currency)}}</button>
-      {{if $d.SavesCard}}<p class="hint center">{{.T "public.card_saved_note" $d.Seller.Name}}</p>{{end}}
+      {{if or $d.SavesCard (and $d.PayPalFields $d.PayPalSaves)}}<p class="hint center">{{.T "public.card_saved_note" $d.Seller.Name}}</p>{{end}}
     </section>
     {{end}}
   </div>

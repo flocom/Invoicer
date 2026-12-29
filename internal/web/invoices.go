@@ -320,8 +320,8 @@ func (s *Server) invoiceView(c *Ctx) error {
 	charges, _ := s.Store.InvoiceCharges(inv.ID)
 	stripeLog, _ := s.Store.InvoiceStripeLog(c.Company.ID, inv.ID)
 	var cards []*store.SavedCard
-	if c.Company.HasStripe() && inv.Status == store.StatusOpen && inv.Due() > 0 {
-		cards, _ = s.Store.Cards(c.Company.ID, inv.ClientID)
+	if inv.Status == store.StatusOpen && inv.Due() > 0 {
+		cards = s.App.ChargeableCards(c.Company, inv.ClientID)
 	}
 	return s.render(c, 200, "invoice_view", s.page(c, inv.Title(), "invoices", map[string]any{
 		"Banks": banks, "Bank": s.Store.ResolveBank(c.Company.ID, inv.BankAccountID, inv.Currency),

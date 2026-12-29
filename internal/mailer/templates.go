@@ -116,6 +116,11 @@ func Render(c Content) (subject, html, text string) {
 		v.Paragraphs = []string{greet, t("mail.charge_failed.body", c.Number, c.Card), t("mail.charge_failed.body2")}
 		v.Button = t("mail.update_card")
 		v.Button2 = t("mail.pay_other_card")
+		if c.Via == "paypal" {
+			v.Heading = t("mail.charge_failed.heading_paypal")
+			v.Paragraphs = []string{greet, t("mail.charge_failed.body_paypal", c.Number, c.Card), t("mail.charge_failed.body2_paypal")}
+			v.Button = t("mail.pay_other_card")
+		}
 	case "owner_paid":
 		v.Subject = t("mail.owner_paid.subject", c.Number, c.ClientName)
 		v.Heading = t("mail.owner_paid.heading")
